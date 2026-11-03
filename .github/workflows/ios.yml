@@ -1,0 +1,55 @@
+name: iPad-App
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Web-App prüfen
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+
+      - name: Prüfdaten aus dem JS-Tracker erzeugen
+        run: npm run fixtures:native
+
+      - name: Swift-Tracker gegen JS prüfen
+        working-directory: ios/TrakCore
+        run: swift test -c release -Xswiftc -enable-testing 2>&1 | tee swift-test.log
+
+      - name: Web-Oberfläche für die App bauen
+        run: npm run build:ios
+
+      - name: Xcode-Projekt erzeugen
+        working-directory: ios
+        run: |
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+
+      - name: App für den iPad-Simulator bauen (ohne Signieren)
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project Trak.xcodeproj -scheme Trak \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO | tee xcodebuild.log | tail -40
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs
+          path: |
+            ios/TrakCore/swift-test.log
+            ios/xcodebuild.log

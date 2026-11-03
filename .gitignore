@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.local
+ios/TrakCore/Tests/TrakCoreTests/Fixtures/
+ios/Trak/Web/
+ios/Trak.xcodeproj/
+.build/
+*.xcuserstate

@@ -222,8 +222,8 @@ public final class Tracker {
         top.data.withUnsafeBufferPointer { d in
             for j in 0..<ny {
                 for i in 0..<nx {
-                    let dx = Double(rx0 + unit * i) + cOffX - px
-                    let dy = Double(ry0 + unit * j) + cOffY - py
+                    let dx = Double((L == 0 ? 0 : rx0) + unit * i) + cOffX - px
+                    let dy = Double((L == 0 ? 0 : ry0) + unit * j) + cOffY - py
                     if dx * dx + dy * dy > r2 { continue }
                     score[j * nx + i] = Float(nccAt(d, top.w, top.h, i, j, tpl))
                 }
@@ -288,8 +288,8 @@ public final class Tracker {
                     l -= 1
                 }
                 // Volle Auflösung: obere linke Ecke in Bildkoordinaten
-                let tlx = L == 0 ? rx0 + tx : rx0 + tx * 2
-                let tly = L == 0 ? ry0 + ty : ry0 + ty * 2
+                let tlx = L == 0 ? tx : rx0 + tx * 2
+                let tly = L == 0 ? ty : ry0 + ty * 2
                 let R = 2
                 var grid = [Double](repeating: 0, count: (2 * R + 1) * (2 * R + 1))
                 var best = -2.0

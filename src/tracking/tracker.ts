@@ -193,8 +193,8 @@ export class Tracker {
     const cOffY = (tpl.h * unit - 1) / 2;
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
-        const dx = rx0 + unit * i + cOffX - px;
-        const dy = ry0 + unit * j + cOffY - py;
+        const dx = (L === 0 ? 0 : rx0) + unit * i + cOffX - px;
+        const dy = (L === 0 ? 0 : ry0) + unit * j + cOffY - py;
         if (dx * dx + dy * dy > r2) continue;
         score[j * nx + i] = nccAt(top.data, top.w, top.h, i, j, tpl);
       }
@@ -257,8 +257,8 @@ export class Tracker {
       let tlx: number;
       let tly: number;
       if (L === 0) {
-        tlx = rx0 + tx;
-        tly = ry0 + ty;
+        tlx = tx;
+        tly = ty;
       } else {
         tlx = rx0 + tx * 2;
         tly = ry0 + ty * 2;

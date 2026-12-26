@@ -1,0 +1,5 @@
+# Überschreibt die globale Permissions-Policy von lireo.de gezielt für Trak,
+# damit die Direktaufnahme im Browser (Safari, Chrome, Edge) auf die Kamera zugreifen darf.
+<IfModule mod_headers.c>
+  Header always set Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+</IfModule>

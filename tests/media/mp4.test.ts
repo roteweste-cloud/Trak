@@ -60,4 +60,41 @@ describe('MP4-Zeitleiste', () => {
     expect(await readMp4Timeline(new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0])]))).toBeNull();
     expect(await readMp4Timeline(new Blob([]))).toBeNull();
   });
+
+  it('mehrteilige QuickTime-Zeitlupenrampe (elst mit mediaRate = 0,25): echte 120-Hz-Zeiten bleiben linear', async () => {
+    // 120 B/s bei timescale 600 -> delta = 5 (8,333 ms). 120 Bilder = 1,0 s Realzeit.
+    // Rampe: 0..0,25 s bei 1x (250 ms), 0,25..0,75 s bei 0,25x (2000 ms), 0,75..1,0 s bei 1x (250 ms)
+    const blob = buildMp4({
+      timescale: 600,
+      movieTimescale: 1000,
+      durations: new Array(120).fill(5),
+      edits: [
+        { duration: 250, mediaTime: 0, mediaRate: 1 },
+        { duration: 2000, mediaTime: 150, mediaRate: 0.25 },
+        { duration: 250, mediaTime: 450, mediaRate: 1 },
+      ],
+    });
+    const tl = await readMp4Timeline(blob);
+    expect(tl).not.toBeNull();
+    expect(tl!.hadElstRamp).toBe(true);
+    // Echte Sensorzeit bleibt durchgehend 120 B/s (1,0 s)
+    expect(describeTimes(tl!.times).fps).toBeCloseTo(120, 4);
+    expect(tl!.times[119]).toBeCloseTo(119 / 120, 6);
+    // Wiedergabezeit für <video> ist im Mittelteil 4x gestreckt (Gesamtlänge ~2,5 s)
+    expect(tl!.playbackTimes).toBeDefined();
+    expect(tl!.playbackTimes![119]).toBeGreaterThan(2.4);
+  });
+
+  it('QuickTime-Metadaten (moov/meta/keys+ilst) werden ausgelesen', async () => {
+    const blob = buildMp4({
+      timescale: 600,
+      durations: new Array(30).fill(20),
+      qtMeta: { captureFps: 120, fullFrameRateIntent: 0, make: 'Apple', model: 'iPad Air 2' },
+    });
+    const tl = await readMp4Timeline(blob);
+    expect(tl).not.toBeNull();
+    expect(tl!.taggedCaptureFps).toBeCloseTo(120, 3);
+    expect(tl!.fullFrameRateIntent).toBe(0);
+    expect(tl!.appleDevice).toBe('Apple iPad Air 2');
+  });
 });

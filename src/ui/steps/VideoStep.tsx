@@ -32,8 +32,8 @@ export function VideoStage() {
 
 const PRESETS: [string, number][] = [
   ['Normal', 1],
-  ['4× langsamer', 4],
-  ['8× langsamer', 8],
+  ['Zeitlupe 120 B/s (4×)', 4],
+  ['Zeitlupe 240 B/s (8×)', 8],
 ];
 
 export function VideoPanel() {
@@ -43,7 +43,14 @@ export function VideoPanel() {
   const notice = project.notice.value;
   if (!meta) return null;
   const realFps = meta.nominalFps * tb.timeScale;
+  const isNativeHfr = meta.nominalFps >= 75;
   const maybeSlowMo = meta.origin === 'file' && meta.nominalFps <= 31 && tb.timeScale === 1;
+  const isExportedSlowMo = meta.origin === 'file' && meta.nominalFps <= 31 && tb.timeScale > 1.5;
+  const rampStart = Math.round(meta.frameCount * 0.15);
+  const rampEnd = Math.round(meta.frameCount * 0.85);
+  const touchesRamp = isExportedSlowMo && (tb.startFrame < rampStart || tb.endFrame > rampEnd);
+  const rangeSec = (meta.timestamps[tb.endFrame] - meta.timestamps[tb.startFrame]) / tb.timeScale;
+  const rangeFrames = Math.max(0, tb.endFrame - tb.startFrame + 1);
 
   return (
     <Panel title="1 · Video prüfen" lead="Stimmen die Bilder pro Sekunde? Wähle dann, welcher Teil des Videos ausgewertet wird.">
@@ -76,10 +83,29 @@ export function VideoPanel() {
       )}
       {warn && <div className="warn-box">{warn}</div>}
 
+      {isNativeHfr && (
+        <div className="good-box">
+          <b>Echte {fmt(meta.nominalFps, 0)} Bilder pro Sekunde erkannt!</b> Die Zeitachse stimmt direkt – du musst keine Zeitlupe umstellen.
+          {meta.slowMo?.hadElstRamp ? ' (Die iPad-Zeitlupenrampe wird für die Zeitmessung automatisch ignoriert.)' : ''}
+        </div>
+      )}
+
       {maybeSlowMo && (
         <div className="warn-box strong">
-          <b>Hast du in Zeitlupe gefilmt?</b> Dieses Video hat nur {fmt(meta.nominalFps, 0)} Bilder pro Sekunde. Eine Zeitlupen-Aufnahme wird so
-          gespeichert. Sag mir, wie schnell wirklich gefilmt wurde, sonst stimmen alle Zeiten nicht.
+          <b>Hast du in Zeitlupe gefilmt?</b> Dieses Video hat nur {fmt(meta.nominalFps, 0)} Bilder pro Sekunde. Eine iPad-Zeitlupe aus „Fotos“ wird so
+          gespeichert. Wähle unten <b>Zeitlupe 120 B/s (4×)</b>, sonst stimmen alle Zeiten nicht.
+        </div>
+      )}
+
+      {touchesRamp && (
+        <div className="warn-box">
+          <b>Achtung Zeitlupen-Anfang/-Ende:</b> Bei Standard-Zeitlupen aus „Fotos“ laufen die ersten und letzten ca. 15 % nur mit normalem Tempo (30 B/s).
+          Lege deinen Ausschnitt in den langsamen Mittelteil (oder ziehe die Zeitlupe in „Fotos › Bearbeiten“ ganz auf).
+          <div style={{ marginTop: 8 }}>
+            <button type="button" className="btn btn-small" onClick={() => project.setRange(rampStart, rampEnd)}>
+              Mittelteil (15 %–85 %) vorwählen
+            </button>
+          </div>
         </div>
       )}
 
@@ -113,6 +139,9 @@ export function VideoPanel() {
       <div className="range-box">
         <div>
           Von Bild <b>{tb.startFrame + 1}</b> bis Bild <b>{tb.endFrame + 1}</b> <span className="muted">({meta.frameCount} insgesamt)</span>
+        </div>
+        <div className="hint">
+          Echte Messdauer im Ausschnitt: <b>{formatSeconds(rangeSec, 2)} s</b> ({rangeFrames} Bilder bei {fmt(realFps, 0)} B/s)
         </div>
         <div className="row">
           <button type="button" className="btn" onClick={() => project.setRangeStart(project.frame.value)}>

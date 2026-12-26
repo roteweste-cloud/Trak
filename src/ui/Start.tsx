@@ -1,4 +1,4 @@
-import { useRef } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import { project } from '../state/project';
 import { recorderSupported } from '../media';
 import { isNative } from '../native/bridge';
@@ -6,14 +6,35 @@ import { Icon } from './Icons';
 
 export function Start() {
   const input = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
   const loading = project.loading.value;
   const error = project.error.value;
   const saved = project.savedMeasurement.value;
   const native = isNative();
   const canRecord = native || recorderSupported();
+  const isIpadWeb =
+    !native &&
+    (/iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+  function onDrop(e: DragEvent): void {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void project.openFile(file, file.name, 'file');
+  }
 
   return (
-    <div className="start">
+    <div
+      className={`start${dragging ? ' drop-active' : ''}`}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragging) setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
       <header className="start-head">
         <div className="logo" aria-hidden="true">
           <svg viewBox="0 0 64 64" width="52" height="52">
@@ -37,9 +58,11 @@ export function Start() {
           <span className="tile-sub">
             {native
               ? 'Mit der Kamera des iPads, bis zu 240 Bilder pro Sekunde'
-              : canRecord
-              ? 'Mit der Kamera dieses Geräts, so schnell wie das Gerät es kann'
-              : 'Zeitlupe mit der Kamera-App aufnehmen und hier wählen'}
+              : isIpadWeb
+                ? 'Direkt im Browser (für langsame Bewegungen, max. 30/60 B/s)'
+                : canRecord
+                  ? 'Mit der Kamera dieses Geräts, so schnell wie das Gerät es kann'
+                  : 'Zeitlupe mit der Kamera-App aufnehmen und hier wählen'}
           </span>
         </button>
 
@@ -48,7 +71,11 @@ export function Start() {
             <Icon name="folder" size={56} />
           </span>
           <span className="tile-title">Video wählen</span>
-          <span className="tile-sub">Aus Fotos, z. B. eine Zeitlupe (volle Bildrate)</span>
+          <span className="tile-sub">
+            {isIpadWeb
+              ? 'Empfohlen für 120 B/s: Zeitlupe aus Fotos oder Dateien (oder hierher ziehen)'
+              : 'Aus Fotos, z. B. eine Zeitlupe (volle Bildrate)'}
+          </span>
         </button>
         <input
           ref={input}

@@ -1597,3 +1597,37 @@ code {
     font-size: 0.82rem;
   }
 }
+
+/* ---------- 120-Hz-Workflow & Zeitlupen-Rampen-Schutz ---------- */
+
+.start.drop-active {
+  outline: 4px dashed var(--primary);
+  outline-offset: -10px;
+  background: var(--primary-soft);
+}
+
+.good-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #e6f6ed;
+  color: #114e2c;
+  border: 1px solid #9fd9b8;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.scrub-ramp {
+  position: absolute;
+  top: 50%;
+  height: 12px;
+  transform: translateY(-50%);
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 176, 32, 0.35),
+    rgba(255, 176, 32, 0.35) 5px,
+    rgba(255, 176, 32, 0.12) 5px,
+    rgba(255, 176, 32, 0.12) 10px
+  );
+  border-radius: 4px;
+  pointer-events: none;
+}

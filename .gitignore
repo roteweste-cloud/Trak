@@ -6,3 +6,5 @@ ios/Trak/Web/
 ios/Trak.xcodeproj/
 .build/
 *.xcuserstate
+
+scripts/zugang.txt

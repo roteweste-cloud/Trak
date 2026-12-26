@@ -18,10 +18,17 @@ export function Timeline() {
   const t = frameTime(meta, tb, f);
   const n = meta.frameCount;
   const pct = (i: number) => `${(i / Math.max(1, n - 1)) * 100}%`;
+  const showRampZones = meta.origin === 'file' && meta.nominalFps <= 31 && tb.timeScale > 1.5;
 
   return (
     <div className="timeline">
       <div className="scrub">
+        {showRampZones && (
+          <>
+            <div className="scrub-ramp" style={{ left: '0%', width: '15%' }} title="Mögliche iPad-Zeitlupenrampe (Anfang)" />
+            <div className="scrub-ramp" style={{ left: '85%', width: '15%' }} title="Mögliche iPad-Zeitlupenrampe (Ende)" />
+          </>
+        )}
         <div className="scrub-range" style={{ left: pct(tb.startFrame), width: `calc(${pct(tb.endFrame)} - ${pct(tb.startFrame)})` }} />
         <div className="scrub-zero" style={{ left: pct(tb.zeroFrame) }} title="t = 0" />
         <input

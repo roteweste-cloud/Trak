@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { project } from '../state/project';
-import { openCamera, pickMimeType, measureLiveFps, stopStream, CameraFail } from '../media/camera';
+import { probeCameraRealFps, pickMimeType, CameraFail } from '../media/camera';
+import { WebCodecsSource } from '../media/webcodecs-source';
 import { Icon } from './Icons';
 import { call, isNative, type NativeCapabilities } from '../native/bridge';
 
@@ -24,6 +25,13 @@ export function DeviceCheck() {
       { label: 'Kamera im Browser', value: typeof navigator.mediaDevices !== 'undefined' && 'getUserMedia' in navigator.mediaDevices ? 'ja' : 'nein', ok: typeof navigator.mediaDevices !== 'undefined' && 'getUserMedia' in navigator.mediaDevices },
       { label: 'Aufnehmen im Browser', value: typeof MediaRecorder !== 'undefined' ? (mime ?? 'ja') : 'nein', ok: typeof MediaRecorder !== 'undefined' },
       { label: 'Bildgenaues Springen (requestVideoFrameCallback)', value: 'requestVideoFrameCallback' in v ? 'ja' : 'nein (Zeiten können ungenau sein)', ok: 'requestVideoFrameCallback' in v },
+      {
+        label: 'Schneller Video-Decoder (WebCodecs)',
+        value: WebCodecsSource.isSupported()
+          ? 'ja (Hardware-Dekodierung aktiv)'
+          : 'nein (Safari 15 – Trak nutzt Zeitlupen-Spezialmodus)',
+        ok: WebCodecsSource.isSupported() ? true : null,
+      },
       { label: 'Speichern auf dem Gerät (IndexedDB)', value: 'indexedDB' in window ? 'ja' : 'nein', ok: 'indexedDB' in window },
       { label: 'Rechenkerne', value: String(navigator.hardwareConcurrency ?? '?'), ok: null },
       { label: 'Arbeitsspeicher', value: nav.deviceMemory ? `${nav.deviceMemory} GB` : 'unbekannt (Safari verrät das nicht)', ok: null },
@@ -47,18 +55,14 @@ export function DeviceCheck() {
   }, []);
 
   async function testCamera(): Promise<void> {
-    setCam({ state: 'busy', text: 'Kamera wird getestet …' });
+    setCam({ state: 'busy', text: 'Kamera wird getestet (720p & 480p inkl. Kurzaufnahme) …' });
     try {
-      const c = await openCamera(240);
-      const v = videoRef.current!;
-      v.srcObject = c.stream;
-      await v.play().catch(() => undefined);
-      const live = await measureLiveFps(v, 1500);
-      stopStream(c.stream);
-      setCam({
-        state: 'done',
-        text: `Höchste gemeldete Bildrate: ${c.maxFps ? Math.round(c.maxFps) : 'unbekannt'} · eingestellt: ${c.settingsFps ? Math.round(c.settingsFps) : '?'} · gemessen: ${live ? Math.round(live) : '?'} Bilder pro Sekunde (${c.width} × ${c.height})`,
-      });
+      const results = await probeCameraRealFps(videoRef.current!, 240);
+      const lines = results.map(
+        (r) =>
+          `${r.width} × ${r.height}: gemeldet max. ${r.maxFps ? Math.round(r.maxFps) : '?'} · eingestellt ${r.settingsFps ? Math.round(r.settingsFps) : '?'} · Vorschau ${r.previewFps ? Math.round(r.previewFps) : '?'} · echte Aufnahme ${r.recordedFps ? Math.round(r.recordedFps) : '?'} B/s`,
+      );
+      setCam({ state: 'done', text: lines.join('  |  ') });
     } catch (err) {
       setCam({ state: 'fail', text: err instanceof CameraFail ? `Kamera nicht nutzbar (${err.kind}).` : 'Kamera nicht nutzbar.' });
     }

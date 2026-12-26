@@ -4,11 +4,26 @@
  * Gesprungen wird in die Mitte des Bildabstands; mit requestVideoFrameCallback wird geprüft,
  * ob wirklich das gewünschte Bild angezeigt wird.
  */
-import type { DisplayImage, FrameSource, PixelFrame, VideoMeta } from '../core/types';
+import type { DisplayImage, FrameSource, PixelFrame, SlowMoMetadata, VideoMeta } from '../core/types';
 import { describeTimes, readMp4Timeline } from './mp4';
+import { retimeHighFpsForVideoElement } from './mp4-retime';
 
 const DISPLAY_MAX = 1280;
-const CACHE_BYTES = 96 * 1024 * 1024;
+
+function cacheBudgetBytes(): number {
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const isTouchApple =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.maxTouchPoints > 1 && !('deviceMemory' in nav));
+  // iPad Air 2 hat 2 GB RAM: kleineres Canvas-Budget schützt vor Safari-Jetsam-Abstürzen
+  if (isTouchApple || (nav.deviceMemory && nav.deviceMemory <= 3)) return 36 * 1024 * 1024;
+  return 96 * 1024 * 1024;
+}
+
+function releaseCanvas(c: HTMLCanvasElement): void {
+  c.width = 0;
+  c.height = 0;
+}
 
 export interface OpenOptions {
   name: string;
@@ -137,29 +152,59 @@ export class ElementSource implements FrameSource {
     this.warning = warning;
     this.dw = Math.min(meta.width, DISPLAY_MAX);
     this.dh = Math.round((this.dw * meta.height) / meta.width);
-    this.maxEntries = Math.max(8, Math.floor(CACHE_BYTES / (this.dw * this.dh * 4)));
+    this.maxEntries = Math.max(6, Math.floor(cacheBudgetBytes() / (this.dw * this.dh * 4)));
   }
 
   static async open(file: Blob, opt: OpenOptions): Promise<ElementSource> {
-    const url = URL.createObjectURL(file);
-    const video = makeVideo(url);
-    try {
-      opt.onProgress?.(0.05, 'Video wird geöffnet …');
-      await waitEvent(video, 'loadeddata');
-    } catch {
-      video.remove();
-      URL.revokeObjectURL(url);
-      throw new Error('open');
-    }
-    if (!video.videoWidth || !video.videoHeight) {
-      video.remove();
-      URL.revokeObjectURL(url);
-      throw new Error('open');
-    }
-    opt.onProgress?.(0.2, 'Zeiten der Bilder werden gelesen …');
+    opt.onProgress?.(0.05, 'Zeiten der Bilder werden gelesen …');
     let source: 'container' | 'measured' = 'container';
     let warning: string | null = null;
     const tl = await readMp4Timeline(file);
+
+    // Zero-Copy-HFR-Retimer für Safari 15 (iPad Air 2 ohne WebCodecs):
+    // Streckt echte >= 75-B/s-Videos für <video> auf 30 B/s (33,3-ms-Raster), ohne mdat zu kopieren.
+    let videoBlob: Blob = file;
+    let seekTimes: Float64Array | null = tl ? (tl.playbackTimes ?? tl.times) : null;
+    let decodeStrategy: 'video' | 'video-retimed' = 'video';
+    if (tl && !tl.fragmented) {
+      const retimed = await retimeHighFpsForVideoElement(file, tl, 30);
+      if (retimed) {
+        videoBlob = retimed.blob;
+        seekTimes = retimed.seekTimes;
+        decodeStrategy = 'video-retimed';
+      }
+    }
+
+    const loadVideoElement = async (blob: Blob): Promise<{ video: HTMLVideoElement; url: string }> => {
+      const url = URL.createObjectURL(blob);
+      const video = makeVideo(url);
+      try {
+        await waitEvent(video, 'loadeddata');
+        if (!video.videoWidth || !video.videoHeight) throw new Error('open');
+        return { video, url };
+      } catch {
+        video.remove();
+        URL.revokeObjectURL(url);
+        throw new Error('open');
+      }
+    };
+
+    opt.onProgress?.(0.15, 'Video wird geöffnet …');
+    let loaded: { video: HTMLVideoElement; url: string };
+    try {
+      loaded = await loadVideoElement(videoBlob);
+    } catch {
+      if (videoBlob !== file) {
+        // Fallback auf Originaldatei, falls Safari das gepatchte Blob ablehnt
+        decodeStrategy = 'video';
+        seekTimes = tl ? (tl.playbackTimes ?? tl.times) : null;
+        loaded = await loadVideoElement(file);
+      } else {
+        throw new Error('open');
+      }
+    }
+    const { video, url } = loaded;
+
     let times: Float64Array | null = tl ? tl.times : null;
     if (!times || times.length < 2) {
       source = 'measured';
@@ -170,6 +215,7 @@ export class ElementSource implements FrameSource {
         URL.revokeObjectURL(url);
         throw new Error('timeline');
       }
+      seekTimes = times;
     }
     const t0 = times[0];
     const zeroed = new Float64Array(times.length);
@@ -179,6 +225,12 @@ export class ElementSource implements FrameSource {
       warning =
         'Die Zeiten dieses Videos wurden beim Abspielen gemessen. Prüfe die Bildrate: Bei einer Aufnahme vom iPad nimmt die Kamera-App im Zeitlupenmodus genauere Videos auf.';
     }
+    const slowMo: SlowMoMetadata =
+      stats.fps >= 75
+        ? { kind: 'native-hfr', taggedCaptureFps: tl?.taggedCaptureFps, hadElstRamp: tl?.hadElstRamp }
+        : opt.origin === 'file' && stats.fps <= 31
+          ? { kind: 'rendered-30fps', taggedCaptureFps: tl?.taggedCaptureFps, hadElstRamp: tl?.hadElstRamp }
+          : { kind: 'none', taggedCaptureFps: tl?.taggedCaptureFps, hadElstRamp: tl?.hadElstRamp };
     const meta: VideoMeta = {
       name: opt.name,
       width: video.videoWidth,
@@ -190,10 +242,12 @@ export class ElementSource implements FrameSource {
       durationSec: stats.duration,
       timestampSource: source,
       origin: opt.origin,
+      slowMo,
+      decodeStrategy,
     };
     opt.onProgress?.(1, 'Fertig');
-    // Hinweis: times (absolut) bleiben für das Springen erhalten
-    return new ElementSource(video, url, times, meta, warning);
+    // Hinweis: seekTimes bleiben für das bildgenaue Springen im <video>-Element erhalten
+    return new ElementSource(video, url, seekTimes ?? times, meta, warning);
   }
 
   private verify(i: number, mediaTime: number): void {
@@ -259,7 +313,9 @@ export class ElementSource implements FrameSource {
     this.cache.set(i, c);
     while (this.cache.size > this.maxEntries) {
       const oldest = this.cache.keys().next().value as number;
+      const oldCanvas = this.cache.get(oldest);
       this.cache.delete(oldest);
+      if (oldCanvas) releaseCanvas(oldCanvas);
     }
     return c;
   }
@@ -283,7 +339,12 @@ export class ElementSource implements FrameSource {
   }
 
   close(): void {
+    for (const c of this.cache.values()) releaseCanvas(c);
     this.cache.clear();
+    if (this.scratch) {
+      releaseCanvas(this.scratch);
+      this.scratch = null;
+    }
     this.video.removeAttribute('src');
     this.video.load();
     this.video.remove();

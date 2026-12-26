@@ -4,6 +4,8 @@
  * im Zeitlupenmodus nimmt mit 120/240 fps auf.
  */
 
+import { describeTimes, readMp4Timeline } from './mp4';
+
 export interface CameraInfo {
   stream: MediaStream;
   track: MediaStreamTrack;
@@ -27,7 +29,7 @@ export function recorderSupported(): boolean {
   return typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 }
 
-export async function openCamera(wantFps = 240): Promise<CameraInfo> {
+export async function openCamera(wantFps = 240, width = 1280, height = 720): Promise<CameraInfo> {
   if (!window.isSecureContext) throw new CameraFail('insecure');
   if (!navigator.mediaDevices?.getUserMedia) throw new CameraFail('unsupported');
   let stream: MediaStream;
@@ -36,9 +38,9 @@ export async function openCamera(wantFps = 240): Promise<CameraInfo> {
       audio: false,
       video: {
         facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 60 },
+        width: { ideal: width },
+        height: { ideal: height },
+        frameRate: { ideal: wantFps },
       },
     });
   } catch (err) {
@@ -56,7 +58,7 @@ export async function openCamera(wantFps = 240): Promise<CameraInfo> {
   } catch {
     /* unbekannt */
   }
-  const target = Math.min(wantFps, maxFps || 0);
+  const target = maxFps > 0 ? Math.min(wantFps, maxFps) : wantFps;
   if (target > 30) {
     try {
       await track.applyConstraints({ frameRate: { ideal: target } });
@@ -73,6 +75,59 @@ export async function openCamera(wantFps = 240): Promise<CameraInfo> {
     maxFps,
     settingsFps: s.frameRate ?? 0,
   };
+}
+
+export interface CameraProbeResult {
+  width: number;
+  height: number;
+  maxFps: number;
+  settingsFps: number;
+  previewFps: number;
+  recordedFps: number;
+}
+
+/**
+ * Misst die echte Aufnahme-Bildrate bei 720p und 480p per kurzer MediaRecorder-Probeaufnahme
+ * (unabhängig vom 60-Hz-Display-Limit von requestVideoFrameCallback).
+ */
+export async function probeCameraRealFps(video: HTMLVideoElement, wantFps = 240): Promise<CameraProbeResult[]> {
+  const presets: [number, number][] = [
+    [1280, 720],
+    [640, 480],
+  ];
+  const out: CameraProbeResult[] = [];
+  for (const [w, h] of presets) {
+    const cam = await openCamera(wantFps, w, h);
+    try {
+      video.srcObject = cam.stream;
+      await video.play().catch(() => undefined);
+      const previewFps = await measureLiveFps(video, 1000);
+      let recordedFps = 0;
+      if (typeof MediaRecorder !== 'undefined') {
+        try {
+          const rec = new Recording(cam.stream, 8_000_000);
+          await new Promise((r) => setTimeout(r, 1200));
+          const blob = await rec.stop();
+          const tl = await readMp4Timeline(blob);
+          if (tl && tl.times.length >= 2) recordedFps = describeTimes(tl.times).fps;
+        } catch {
+          /* Probeaufnahme fehlgeschlagen */
+        }
+      }
+      out.push({
+        width: cam.width,
+        height: cam.height,
+        maxFps: cam.maxFps,
+        settingsFps: cam.settingsFps,
+        previewFps,
+        recordedFps,
+      });
+    } finally {
+      stopStream(cam.stream);
+      video.srcObject = null;
+    }
+  }
+  return out;
 }
 
 export function pickMimeType(): string | undefined {

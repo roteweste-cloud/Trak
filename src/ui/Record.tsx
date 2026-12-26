@@ -184,14 +184,17 @@ export function Record() {
                   {(!fast || phase === 'error') && (
                     <>
                       <p>
-                        Für schnelle Bewegungen (Wurf, Fall) sind 120 Bilder pro Sekunde viel besser. Auf dem iPad geht das mit der Kamera-App:
+                        Für schnelle Bewegungen (Wurf, Fall, Stoß) sind <b>120 Bilder pro Sekunde</b> viel genauer. Auf dem iPad geht das ohne App-Installation mit der <b>Kamera-App</b>:
                       </p>
                       <ol>
-                        <li>Kamera-App öffnen und <b>Zeitlupe</b> wählen</li>
-                        <li>Bewegung aufnehmen</li>
-                        <li>Hier zurück und <b>Video wählen</b> tippen</li>
+                        <li><b>Kamera-App</b> öffnen und <b>Zeitlupe</b> wählen</li>
+                        <li><b>1 Sekunde vor dem Versuch starten</b> und <b>1 Sekunde danach</b> weiterfilmen (sonst filmt das iPad am Rand nur 30 B/s)</li>
+                        <li>Hier zurück und <b>Zeitlupe wählen</b> tippen</li>
                       </ol>
-                      <button type="button" className="btn btn-block" onClick={() => fileInput.current?.click()}>
+                      <small>
+                        Tipp ohne Rand-Rampe: In Fotos auf <b>Teilen › In Dateien sichern</b> (Unbearbeitetes Original) und hier über <b>Datei auswählen</b> laden – dann erkennt Trak 120 B/s automatisch.
+                      </small>
+                      <button type="button" className="btn btn-primary btn-block" onClick={() => fileInput.current?.click()}>
                         <Icon name="folder" /> Zeitlupe wählen
                       </button>
                       <input

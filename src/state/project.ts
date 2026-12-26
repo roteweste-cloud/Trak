@@ -513,6 +513,15 @@ class Project {
     this.timeBase.value = { ...tb, endFrame: Math.max(tb.startFrame + 2, Math.min(f, (this.meta.value?.frameCount ?? 1) - 1)) };
   }
 
+  setRange(startFrame: number, endFrame: number): void {
+    const max = Math.max(0, (this.meta.value?.frameCount ?? 1) - 1);
+    const start = Math.max(0, Math.min(startFrame, max - 2));
+    const end = Math.max(start + 2, Math.min(endFrame, max));
+    this.checkpoint();
+    this.timeBase.value = { ...this.timeBase.value, startFrame: start, zeroFrame: start, endFrame: end };
+    void this.showFrame(start);
+  }
+
   setZeroFrame(f: number): void {
     this.checkpoint();
     this.timeBase.value = { ...this.timeBase.value, zeroFrame: f };

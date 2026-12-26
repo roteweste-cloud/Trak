@@ -27,6 +27,19 @@ export interface Rect {
 // Video
 // ---------------------------------------------------------------------------------------
 
+export interface SlowMoMetadata {
+  /**
+   * 'native-hfr': Datei enthält echte >= 75 B/s (evtl. mit elst-Rampe, die Trak für Physik-Zeit ignoriert).
+   * 'rendered-30fps': Datei hat <= 31 B/s (typischer Fotos-Export einer iPad-Zeitlupe).
+   * 'none': Normale Aufnahme (z. B. 30/60 B/s).
+   */
+  kind: 'native-hfr' | 'rendered-30fps' | 'none';
+  /** Aus QuickTime-Metadaten ausgelesene Sensor-Bildrate (falls vorhanden, z. B. 120). */
+  taggedCaptureFps?: number;
+  /** True, wenn die Datei eine QuickTime-elst-Zeitlupenrampe enthielt. */
+  hadElstRamp?: boolean;
+}
+
 export interface VideoMeta {
   name: string;
   width: number;
@@ -43,6 +56,10 @@ export interface VideoMeta {
   timestampSource: 'container' | 'measured' | 'synthetic';
   /** Auf dem Gerät erzeugt (Aufnahme oder Beispiel). */
   origin: 'file' | 'recording' | 'demo';
+  /** Optional: Erkannte Zeitlupen-Eigenschaften aus Container/Metadaten. */
+  slowMo?: SlowMoMetadata;
+  /** Optional: Genutzte Dekodier-Strategie (für Diagnose). */
+  decodeStrategy?: 'webcodecs' | 'video-retimed' | 'video' | 'native' | 'synthetic';
 }
 
 /**

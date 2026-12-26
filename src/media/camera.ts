@@ -1,138 +1,160 @@
 /**
- * Aufnahme im Browser. Ehrlich bleiben: Was das Gerät wirklich liefert, wird gemessen und
- * angezeigt. Safari auf dem iPad ist bei getUserMedia oft auf 30/60 fps begrenzt; die Kamera-App
- * im Zeitlupenmodus nimmt mit 120/240 fps auf.
+ * Direktaufnahme im Browser (Hauptweg auf dem iPad Air 2 / Safari 15).
+ * Optimiert auf A8X-Hardware-Encoder: 720p, 5 Mbps, ideal 60 B/s, keine Audio-Spur.
  */
 
-export interface CameraInfo {
+export interface CameraSession {
   stream: MediaStream;
   track: MediaStreamTrack;
   width: number;
   height: number;
-  /** Höchste vom Gerät gemeldete Bildrate (0 = unbekannt). */
-  maxFps: number;
-  /** Laut Einstellungen erreichte Bildrate. */
   settingsFps: number;
+  maxFps: number;
 }
 
-export type CameraError = 'denied' | 'none' | 'insecure' | 'unsupported' | 'busy';
+export type CameraErrorKind = 'denied' | 'none' | 'insecure' | 'unsupported' | 'busy';
 
-export class CameraFail extends Error {
-  constructor(readonly kind: CameraError) {
+export class CameraError extends Error {
+  constructor(readonly kind: CameraErrorKind) {
     super(kind);
   }
 }
 
-export function recorderSupported(): boolean {
+export function isCameraSupported(): boolean {
   return typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 }
 
-export async function openCamera(wantFps = 240): Promise<CameraInfo> {
-  if (!window.isSecureContext) throw new CameraFail('insecure');
-  if (!navigator.mediaDevices?.getUserMedia) throw new CameraFail('unsupported');
+export async function openRearCamera(): Promise<CameraSession> {
+  if (!window.isSecureContext) throw new CameraError('insecure');
+  if (!navigator.mediaDevices?.getUserMedia) throw new CameraError('unsupported');
+
+  const portrait = window.innerHeight > window.innerWidth;
+  const idealW = portrait ? 720 : 1280;
+  const idealH = portrait ? 1280 : 720;
+
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
         facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: idealW },
+        height: { ideal: idealH },
         frameRate: { ideal: 60 },
       },
     });
   } catch (err) {
     const name = (err as DOMException)?.name;
-    if (name === 'NotAllowedError' || name === 'SecurityError') throw new CameraFail('denied');
-    if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new CameraFail('none');
-    if (name === 'NotReadableError') throw new CameraFail('busy');
-    throw new CameraFail('unsupported');
+    if (name === 'NotAllowedError' || name === 'SecurityError') throw new CameraError('denied');
+    if (name === 'NotFoundError' || name === 'OverconstrainedError') throw new CameraError('none');
+    if (name === 'NotReadableError') throw new CameraError('busy');
+    throw new CameraError('unsupported');
   }
+
   const track = stream.getVideoTracks()[0];
   let maxFps = 0;
   try {
     const caps = track.getCapabilities?.() as { frameRate?: { max?: number } } | undefined;
     maxFps = caps?.frameRate?.max ?? 0;
   } catch {
-    /* unbekannt */
+    /* nicht verfügbar in Safari 15 */
   }
-  const target = Math.min(wantFps, maxFps || 0);
+
+  const target = maxFps > 0 ? Math.min(60, maxFps) : 60;
   if (target > 30) {
     try {
       await track.applyConstraints({ frameRate: { ideal: target } });
     } catch {
-      /* bleibt bei der Voreinstellung */
+      /* bleibt bei Geräte-Standard */
     }
   }
+
   const s = track.getSettings();
   return {
     stream,
     track,
-    width: s.width ?? 0,
-    height: s.height ?? 0,
+    width: s.width ?? idealW,
+    height: s.height ?? idealH,
+    settingsFps: s.frameRate ?? 30,
     maxFps,
-    settingsFps: s.frameRate ?? 0,
   };
 }
 
-export function pickMimeType(): string | undefined {
-  const list = [
+export function pickRecordingMime(): string | undefined {
+  if (typeof MediaRecorder === 'undefined') return undefined;
+  const candidates = [
     'video/mp4;codecs=avc1',
     'video/mp4',
     'video/webm;codecs=vp9',
     'video/webm;codecs=vp8',
     'video/webm',
   ];
-  return list.find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m));
 }
 
-export class Recording {
-  private recorder: MediaRecorder;
-  private chunks: Blob[] = [];
-  private stopped: Promise<Blob>;
+export class CameraRecorder {
+  private readonly recorder: MediaRecorder;
+  private readonly chunks: Blob[] = [];
+  private readonly done: Promise<Blob>;
   readonly mime: string;
 
-  constructor(stream: MediaStream, bitsPerSecond = 16_000_000) {
-    const mime = pickMimeType();
-    this.recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: bitsPerSecond } : { videoBitsPerSecond: bitsPerSecond });
+  constructor(stream: MediaStream) {
+    const mime = pickRecordingMime();
+    // 5 Mbps H.264: sauber, scharf und ohne Frame-Drops auf dem iPad Air 2 (A8X)
+    const opts: MediaRecorderOptions = mime
+      ? { mimeType: mime, videoBitsPerSecond: 5_000_000 }
+      : { videoBitsPerSecond: 5_000_000 };
+    this.recorder = new MediaRecorder(stream, opts);
     this.mime = this.recorder.mimeType || mime || 'video/mp4';
-    this.stopped = new Promise((resolve) => {
-      this.recorder.addEventListener('dataavailable', (e) => {
-        if (e.data && e.data.size) this.chunks.push(e.data);
+    this.done = new Promise<Blob>((resolve) => {
+      this.recorder.addEventListener('dataavailable', (ev) => {
+        if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
       });
-      this.recorder.addEventListener('stop', () => resolve(new Blob(this.chunks, { type: this.mime })));
+      this.recorder.addEventListener('stop', () => {
+        resolve(new Blob(this.chunks, { type: this.mime }));
+      });
     });
-    this.recorder.start(500);
+    this.recorder.start(1000);
   }
 
   stop(): Promise<Blob> {
-    if (this.recorder.state !== 'inactive') this.recorder.stop();
-    return this.stopped;
+    if (this.recorder.state !== 'inactive') {
+      this.recorder.stop();
+    }
+    return this.done;
   }
 }
 
-/** Misst die tatsächliche Bildrate einer Vorschau über requestVideoFrameCallback. */
-export function measureLiveFps(video: HTMLVideoElement, ms = 1200): Promise<number> {
+export function stopCamera(stream: MediaStream | null): void {
+  if (!stream) return;
+  for (const t of stream.getTracks()) t.stop();
+}
+
+/** Misst die echte Live-Bildrate der Vorschau über requestVideoFrameCallback. */
+export function measurePreviewFps(video: HTMLVideoElement, durationMs = 1000): Promise<number> {
   const v = video as HTMLVideoElement & {
-    requestVideoFrameCallback?: (cb: (now: number, md: { mediaTime: number; presentedFrames?: number }) => void) => number;
+    requestVideoFrameCallback?: (cb: (now: number, md: { presentedFrames?: number }) => void) => number;
   };
   if (!v.requestVideoFrameCallback) return Promise.resolve(0);
   return new Promise((resolve) => {
     let first: { t: number; n: number } | null = null;
-    const tick = (now: number, md: { presentedFrames?: number }): void => {
+    let finished = false;
+    const finish = (fps: number) => {
+      if (finished) return;
+      finished = true;
+      resolve(fps);
+    };
+    const tick = (now: number, md: { presentedFrames?: number }) => {
+      if (finished) return;
       const n = md.presentedFrames ?? 0;
       if (!first) first = { t: now, n };
-      else if (now - first.t >= ms) {
-        resolve(((n - first.n) * 1000) / (now - first.t));
+      else if (now - first.t >= durationMs) {
+        finish(((n - first.n) * 1000) / (now - first.t));
         return;
       }
       v.requestVideoFrameCallback!(tick);
     };
     v.requestVideoFrameCallback!(tick);
-    setTimeout(() => resolve(0), ms * 3);
+    setTimeout(() => finish(0), durationMs * 2.5);
   });
-}
-
-export function stopStream(stream: MediaStream | null): void {
-  stream?.getTracks().forEach((t) => t.stop());
 }

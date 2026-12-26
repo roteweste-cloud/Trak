@@ -1,5 +1,5 @@
-// Service Worker: App offline verfügbar machen (Videos werden nie hochgeladen oder hier gespeichert).
-const CACHE = 'trak-v1';
+// Service Worker für Trak v2 (Offline-PWA, 100 % lokal auf dem iPad)
+const CACHE = 'trak-v2';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -20,7 +20,6 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // Seiten: erst Netz (neue Version), sonst Cache. Dateien mit Hash im Namen: erst Cache.
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)

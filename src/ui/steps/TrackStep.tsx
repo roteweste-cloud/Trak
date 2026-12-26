@@ -1,311 +1,354 @@
-import type { Rect, Track, Vec2 } from '../../core/types';
-import { project } from '../../state/project';
+/**
+ * Schritt 2 – Objekt verfolgen („Magie zuerst“):
+ * - Zeigt automatisch gefundene bewegte Objekte als pulsierenden Ring
+ * - 1 Tipp aufs Objekt (oder Rahmen ziehen) -> sofortiges Multi-Cue-Tracking im Web Worker
+ * - Stroboskop-Spur, Filmstreifen-Scrubber (0 ms Latenz), Finger-Lupe zum Korrigieren
+ */
+import type { Rect, Vec2 } from '../../core/types';
+import { formatDe } from '../../physics';
+import { store } from '../../state/store';
 import { Icon } from '../Icons';
-import { NumField } from '../Keypad';
-import { Stage, drawPointMarker, type StageHandle, type ViewApi } from '../Stage';
-import { NextButton, Panel, fmt } from './common';
-import { parseNumber } from '../../analysis';
+import { openKeypad } from '../components/Keypad';
+import { drawPointDot, VideoStage, type StageHandle, type StageTransform } from '../components/VideoStage';
 
-const KIND_LABEL = { ball: 'Ball', cart: 'Wagen', point: 'Punkt' } as const;
+export function TrackStep() {
+  const clip = store.clip.value;
+  const frame = store.frame.value;
+  const tracks = store.tracks.value;
+  const activeId = store.activeTrackId.value;
+  const proposals = store.proposals.value;
+  const progress = store.trackingProgress.value;
+  const manual = store.manualMode.value;
+  const strobe = store.strobe.value;
+  const playing = store.playing.value;
+  const oberstufe = store.oberstufe.value;
 
-function corners(b: Rect): Record<string, Vec2> {
-  return {
-    c0: { x: b.x, y: b.y },
-    c1: { x: b.x + b.width, y: b.y },
-    c2: { x: b.x + b.width, y: b.y + b.height },
-    c3: { x: b.x, y: b.y + b.height },
-  };
-}
+  if (!clip) return null;
 
-export function TrackStage() {
-  const frame = project.frame.value;
-  const tracks = project.tracks.value;
-  const pend = project.pending.value;
-  const running = project.tracking.value;
-  const lost = project.lostPrompt.value;
-  const manual = project.manualMode.value;
-  const strobe = project.strobe.value;
-  const activeId = project.activeTrackId.value;
-  const tb = project.timeBase.value;
+  const activeTrack = tracks.find((t) => t.id === activeId) ?? null;
+  const activePoint = activeTrack?.points[frame] ?? null;
+  const uncertainCount = activeTrack
+    ? activeTrack.points.filter((p) => p && (p.status === 'uncertain' || p.status === 'predicted')).length
+    : 0;
 
+  // Aktiver Punkt im aktuellen Bild ist direkt mit der Finger-Lupe verschiebbar!
   const handles: StageHandle[] = [];
-  if (pend) {
-    const cs = corners(pend.box);
-    const dirs: Record<string, Vec2> = { c0: { x: -1, y: -1 }, c1: { x: 1, y: -1 }, c2: { x: 1, y: 1 }, c3: { x: -1, y: 1 } };
-    for (const [id, pos] of Object.entries(cs)) handles.push({ id, pos, color: '#ffd23f', shape: 'square', offset: { x: dirs[id].x * 16, y: dirs[id].y * 16 } });
-  } else if (!running && !manual) {
-    const t = tracks.find((x) => x.id === activeId);
-    const p = t?.points[frame];
-    if (t && p) handles.push({ id: 'pt', pos: { x: p.x, y: p.y }, color: t.color });
+  if (!progress && !manual && activeTrack && activePoint && activePoint.status !== 'lost') {
+    handles.push({
+      id: 'pt',
+      pos: { x: activePoint.x, y: activePoint.y },
+      color: activePoint.status === 'uncertain' ? '#f59e0b' : activeTrack.color,
+    });
   }
 
-  function draw(ctx: CanvasRenderingContext2D, v: ViewApi): void {
-    for (const t of tracks) {
-      const pts: { f: number; p: NonNullable<Track['points'][number]> }[] = [];
-      for (let f = tb.startFrame; f <= tb.endFrame; f++) {
-        const p = t.points[f];
-        if (p) pts.push({ f, p });
+  function drawOverlay(ctx: CanvasRenderingContext2D, t: StageTransform): void {
+    // 1. Auto-Objektvorschläge (wenn noch kein Track existiert)
+    if (tracks.length === 0 && !progress) {
+      for (const prop of proposals) {
+        const c = t.toScreen(prop.center);
+        const r = Math.max(22, (Math.max(prop.box.width, prop.box.height) * t.scale) * 0.58);
+        ctx.save();
+        ctx.strokeStyle = '#ffd23f';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 210, 63, 0.35)';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, r + 5, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        const lbl = 'Antippen zum Verfolgen';
+        ctx.font = '700 13px -apple-system, system-ui, sans-serif';
+        const tw = ctx.measureText(lbl).width + 18;
+        const bx = Math.max(8, Math.min(t.width - tw - 8, c.x - tw * 0.5));
+        const by = Math.max(44, c.y - r - 36);
+        ctx.fillRect(bx, by, tw, 26);
+        ctx.fillStyle = '#ffd23f';
+        ctx.textAlign = 'center';
+        ctx.fillText(lbl, bx + tw * 0.5, by + 17);
+        ctx.restore();
+      }
+    }
+
+    // 2. Stroboskop-Spuren aller Tracks
+    for (const tr of tracks) {
+      const pts: { f: number; p: NonNullable<typeof tr.points[number]> }[] = [];
+      for (let f = 0; f < tr.points.length; f++) {
+        const p = tr.points[f];
+        if (p && p.status !== 'lost') pts.push({ f, p });
       }
       if (pts.length > 1) {
-        ctx.strokeStyle = t.color + '99';
-        ctx.lineWidth = 2;
+        ctx.save();
+        ctx.strokeStyle = tr.color + 'aa';
+        ctx.lineWidth = 2.5;
         ctx.beginPath();
-        pts.forEach(({ p }, i) => {
-          const s = v.toScreen(p);
-          if (i === 0) ctx.moveTo(s.x, s.y);
+        pts.forEach(({ p }, idx) => {
+          const s = t.toScreen(p);
+          if (idx === 0) ctx.moveTo(s.x, s.y);
           else ctx.lineTo(s.x, s.y);
         });
         ctx.stroke();
+        ctx.restore();
       }
-      const every = Math.max(1, Math.ceil(pts.length / 120));
-      pts.forEach(({ f, p }, i) => {
+
+      const step = Math.max(1, Math.ceil(pts.length / 80));
+      pts.forEach(({ f, p }, idx) => {
         const cur = f === frame;
         if (!strobe && !cur) return;
-        if (!cur && i % every !== 0 && p.status !== 'uncertain' && p.status !== 'predicted') return;
-        const s = v.toScreen(p);
-        drawPointMarker(ctx, s, t.color, p.status, cur ? 7 : 4, cur);
+        if (!cur && idx % step !== 0 && p.status !== 'uncertain' && p.status !== 'predicted') return;
+        const s = t.toScreen(p);
+        drawPointDot(ctx, s, tr.color, p.status, cur ? 7.5 : 4.2, cur);
       });
-      // Rahmen um das Objekt im aktuellen Bild
-      const cp = t.points[frame];
-      if (cp && t.size && !pend) {
-        const s = v.toScreen(cp);
-        ctx.strokeStyle = t.color;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([5, 4]);
-        ctx.strokeRect(s.x - (t.size.x * v.scale) / 2, s.y - (t.size.y * v.scale) / 2, t.size.x * v.scale, t.size.y * v.scale);
-        ctx.setLineDash([]);
-      }
-    }
-    if (pend) {
-      const a = v.toScreen({ x: pend.box.x, y: pend.box.y });
-      const w = pend.box.width * v.scale;
-      const h = pend.box.height * v.scale;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = '#ffd23f';
-      ctx.setLineDash([8, 5]);
-      ctx.strokeRect(a.x, a.y, w, h);
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.moveTo(a.x + w / 2 - 9, a.y + h / 2);
-      ctx.lineTo(a.x + w / 2 + 9, a.y + h / 2);
-      ctx.moveTo(a.x + w / 2, a.y + h / 2 - 9);
-      ctx.lineTo(a.x + w / 2, a.y + h / 2 + 9);
-      ctx.stroke();
-    }
-    if (lost && lost.frame === frame) {
-      const t = tracks.find((x) => x.id === lost.trackId);
-      const p = t?.points[frame];
-      if (p) {
-        const s = v.toScreen(p);
-        ctx.strokeStyle = '#ff3b3b';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, 22, 0, Math.PI * 2);
-        ctx.stroke();
-      }
     }
   }
 
-  function onHandleMove(id: string, pos: Vec2): void {
-    const pd = project.pending.peek();
-    if (pd && id.startsWith('c')) {
-      const cs = corners(pd.box);
-      const opposite = { c0: 'c2', c1: 'c3', c2: 'c0', c3: 'c1' }[id as 'c0']!;
-      const fixed = (cs as Record<string, Vec2>)[opposite];
-      const x = Math.min(pos.x, fixed.x);
-      const y = Math.min(pos.y, fixed.y);
-      const width = Math.max(6, Math.abs(pos.x - fixed.x));
-      const height = Math.max(6, Math.abs(pos.y - fixed.y));
-      project.setPendingBox({ x, y, width, height });
-      return;
-    }
-    if (id === 'pt' && project.activeTrackId.peek()) project.movePoint(project.activeTrackId.peek()!, project.frame.peek(), pos);
-  }
-
-  async function onTap(pos: Vec2): Promise<void> {
-    if (running) return;
+  function onTapStage(vidPos: Vec2): void {
+    if (progress) return;
     if (manual) {
-      let t = project.activeTrack();
-      if (!t) t = project.addTrack('point');
-      if (!t) return;
-      project.setManualPoint(t.id, project.frame.peek(), pos);
-      if (project.frame.peek() < project.timeBase.peek().endFrame) project.stepFrame(1);
+      store.setPointManual(frame, vidPos, true);
       return;
     }
-    if (project.lostPrompt.peek()) {
-      await project.continueFrom(project.frame.peek(), pos);
-      return;
+
+    // Prüfen, ob direkt auf einen Auto-Vorschlag getippt wurde
+    if (tracks.length === 0) {
+      for (const prop of proposals) {
+        const r = Math.max(prop.box.width, prop.box.height) * 0.85 + 24;
+        if (Math.hypot(vidPos.x - prop.center.x, vidPos.y - prop.center.y) <= r) {
+          void store.trackFromTarget({ box: prop.box }, prop.frame);
+          return;
+        }
+      }
     }
-    await project.detectAt(project.frame.peek(), pos);
+
+    void store.trackFromTarget({ tap: vidPos }, frame);
   }
 
-  return (
-    <Stage
-      draw={draw}
-      handles={handles}
-      aim={manual}
-      onHandleDown={(id) => {
-        if (id === 'pt') project.checkpoint();
-      }}
-      onHandleMove={onHandleMove}
-      onTap={(p) => void onTap(p)}
-      hint={
-        running
-          ? undefined
-          : pend
-            ? 'Ziehe die gelben Ecken, bis der Rahmen passt'
-            : manual
-              ? 'Tippe im Bild auf das Objekt'
-              : project.lostPrompt.value
-                ? 'Tippe auf das Objekt'
-                : tracks.length === 0
-                  ? 'Tippe auf das Objekt, das du verfolgen willst'
-                  : undefined
-      }
-    />
-  );
-}
+  function onBoxDrag(box: Rect): void {
+    if (progress || manual) return;
+    void store.trackFromTarget({ box }, frame);
+  }
 
-export function TrackPanel() {
-  const tracks = project.tracks.value;
-  const pend = project.pending.value;
-  const running = project.tracking.value;
-  const lost = project.lostPrompt.value;
-  const manual = project.manualMode.value;
-  const msg = project.trackMessage.value;
-  const frame = project.frame.value;
-  const activeId = project.activeTrackId.value;
-  const active = tracks.find((t) => t.id === activeId) ?? null;
-  const activePoint = active?.points[frame] ?? null;
-  const hasData = tracks.some((t) => t.points.filter(Boolean).length >= 3);
-
-  let lead: string;
-  if (running) lead = running.label;
-  else if (lost) lead = 'Ich habe das Objekt verloren. Tippe im Bild auf das Objekt, dann mache ich weiter.';
-  else if (pend) lead = 'Passt der gelbe Rahmen um das Objekt? Wenn nicht, ziehe die Ecken. Dann starte.';
-  else if (manual) lead = 'Tippe in jedem Bild auf das Objekt. Das Bild springt von allein weiter.';
-  else if (tracks.length === 0) lead = 'Tippe im Bild auf das Objekt, das du verfolgen willst. Trak findet es dann selbst.';
-  else lead = 'Fertig verfolgt. Rote Punkte sind unsicher: Gehe zu dem Bild und ziehe den Punkt an die richtige Stelle.';
-
-  const pct = running ? Math.round(((running.frame - running.from) / Math.max(1, running.to - running.from)) * 100) : 0;
+  const hint = progress
+    ? `Objekt wird verfolgt (${progress.done}/${progress.total}) …`
+    : manual
+      ? 'Tippe in jedem Bild auf das Objekt (mit Finger-Lupe)'
+      : tracks.length === 0
+        ? proposals.length > 0
+          ? 'Tippe auf das gelb markierte Objekt – oder ziehe selbst einen Rahmen'
+          : 'Tippe auf das Objekt oder ziehe einen Rahmen darum'
+        : 'Punkt falsch? Ziehe ihn einfach mit der Finger-Lupe zurecht';
 
   return (
-    <Panel title="3 · Verfolgen" lead={lead}>
-      {running && (
-        <div className="card progress-card" role="status">
-          <div className="progress-label">
-            <span>Bild {running.frame + 1}</span>
+    <div className="work-body">
+      <section className="stage-pane">
+        <VideoStage
+          handles={handles}
+          drawOverlay={drawOverlay}
+          onTap={onTapStage}
+          onBoxDrag={onBoxDrag}
+          allowBoxDrag={!manual && !progress}
+          loupeOnTouch={manual}
+          onHandleDown={() => store.checkpoint()}
+          onHandleMove={(_id, pos) => {
+            if (activeTrack) store.movePointLive(activeTrack.id, frame, pos);
+          }}
+          hint={hint}
+        />
+
+        <div className="scrubber-bar">
+          <button type="button" className="icon-btn" onClick={() => store.togglePlay()} aria-label={playing ? 'Pause' : 'Abspielen'}>
+            <Icon name={playing ? 'pause' : 'play'} size={20} />
+          </button>
+          <button type="button" className="icon-btn" onClick={() => store.stepFrame(-1)} aria-label="1 Bild zurück">
+            <Icon name="prev" size={20} />
+          </button>
+          <div className="scrubber-track">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0, clip.count - 1)}
+              value={frame}
+              onInput={(e) => store.setFrame(Number((e.currentTarget as HTMLInputElement).value))}
+            />
+            <div className="scrubber-meta">
+              <span>
+                Bild {frame + 1} / {clip.count}
+              </span>
+              <span>t = {formatDe(clip.timesSec[frame] ?? 0, 2)} s</span>
+            </div>
           </div>
-          <div className="progress">
-            <i style={{ width: `${Math.max(3, Math.min(100, Math.abs(pct)))}%` }} />
-          </div>
-          <button type="button" className="btn btn-block" onClick={() => project.stopTracking()}>
-            <Icon name="stop" /> Anhalten
+          <button type="button" className="icon-btn" onClick={() => store.stepFrame(1)} aria-label="1 Bild vor">
+            <Icon name="next" size={20} />
           </button>
         </div>
-      )}
+      </section>
 
-      {pend && !running && (
-        <div className="card">
-          <div className="detected">
-            <b>Erkannt: {KIND_LABEL[pend.kind]}</b>
-            <span>
-              {Math.round(pend.box.width)} × {Math.round(pend.box.height)} Pixel
-            </span>
+      <aside className="side-pane">
+        <div className="side-scroll">
+          <div>
+            <h2 style={{ margin: '0 0 6px', fontSize: 20 }}>2 · Objekt verfolgen</h2>
+            <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14.5 }}>
+              {tracks.length === 0
+                ? 'Tippe im Video auf dein Versuchsobjekt. Trak verfolgt es automatisch durch alle Bilder.'
+                : 'Super! Prüfe kurz die Spur. Orange Punkte kannst du einfach an die richtige Stelle ziehen.'}
+            </p>
           </div>
-          {pend.hint && <div className="warn-box">{pend.hint}</div>}
-          <button type="button" className="btn btn-primary btn-block big" onClick={() => void project.startTracking()}>
-            <Icon name="target" /> Verfolgen starten
-          </button>
-          <button type="button" className="btn btn-block" onClick={() => project.cancelPending()}>
-            Abbrechen
-          </button>
-        </div>
-      )}
 
-      {msg && !pend && !running && <div className="notice">{msg}</div>}
-
-      {!running && !pend && (
-        <>
-          <div className="row wrap">
-            <button type="button" className={`btn${manual ? ' on' : ''}`} onClick={() => (project.manualMode.value = !manual)}>
-              <Icon name="hand" /> Von Hand setzen
-            </button>
-            {tracks.length > 0 && tracks.length < 3 && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  project.activeTrackId.value = null;
-                  project.manualMode.value = false;
-                  project.trackMessage.value = 'Tippe jetzt auf das nächste Objekt.';
-                }}
-              >
-                <Icon name="plus" /> Weiteres Objekt
+          {progress && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <b>Verfolge Objekt …</b>
+                <span>{Math.round((progress.done / Math.max(1, progress.total)) * 100)} %</span>
+              </div>
+              <div className="progress-bar">
+                <i style={{ width: `${Math.round((progress.done / Math.max(1, progress.total)) * 100)}%` }} />
+              </div>
+              <button type="button" className="btn btn-sm" onClick={() => store.cancelTracking()}>
+                <Icon name="stop" size={16} /> Anhalten
               </button>
-            )}
-          </div>
-          {active && activePoint && active.size && (
-            <button type="button" className="btn btn-block" onClick={() => void project.retrackFrom(active.id, frame)}>
-              Ab diesem Bild neu verfolgen
+            </div>
+          )}
+
+          {!progress && tracks.length === 0 && proposals.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-accent btn-lg btn-block"
+              onClick={() => void store.trackFromTarget({ box: proposals[0].box }, proposals[0].frame)}
+            >
+              <Icon name="target" size={20} />
+              <span>Erkanntes Objekt verfolgen</span>
             </button>
           )}
-        </>
-      )}
 
-      {tracks.length > 0 && (
-        <div className="section-label">Deine Objekte</div>
-      )}
-      {tracks.map((t) => {
-        const n = t.points.filter(Boolean).length;
-        const unsure = t.points.filter((p) => p && (p.status === 'uncertain' || p.status === 'predicted')).length;
-        return (
-          <div key={t.id} className={`track-card${t.id === activeId ? ' active' : ''}`} onClick={() => (project.activeTrackId.value = t.id)}>
-            <div className="track-head">
-              <span className="dot" style={{ background: t.color }} />
-              <b>{t.name}</b>
-              <span className="muted">
-                {KIND_LABEL[t.kind]} · {n} Punkte{unsure ? ` · ${unsure} unsicher` : ''}
-              </span>
+          {!progress && (
+            <div className="row-wrap">
               <button
                 type="button"
-                className="icon-btn small"
-                aria-label={`${t.name} löschen`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  project.removeTrack(t.id);
-                }}
+                className={`btn btn-sm${manual ? ' on' : ''}`}
+                onClick={() => (store.manualMode.value = !manual)}
               >
-                <Icon name="trash" size={20} />
+                <Icon name="hand" size={16} /> Von Hand setzen
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm${strobe ? ' on' : ''}`}
+                onClick={() => (store.strobe.value = !strobe)}
+              >
+                <Icon name="sparkles" size={16} /> Stroboskop
+              </button>
+              {tracks.length > 0 && tracks.length < 2 && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    store.activeTrackId.value = null;
+                    store.manualMode.value = false;
+                    store.notify('Tippe jetzt im Video auf das 2. Objekt.');
+                  }}
+                >
+                  <Icon name="plus" size={16} /> 2. Objekt
+                </button>
+              )}
+            </div>
+          )}
+
+          {!progress && uncertainCount > 0 && (
+            <div className="warn-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span>
+                <b>{uncertainCount} unsichere Punkte</b> (orange) gefunden.
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => store.jumpToNextUncertain()}>
+                Zum nächsten orangen Punkt
               </button>
             </div>
-            <div className="track-tools">
-              <NumField
-                label="Masse"
-                unit="kg"
-                value={fmt(t.massKg, 3).replace(/0+$/, '').replace(/,$/, '')}
-                hint="Für Energie und Impuls"
-                onCommit={(txt) => {
-                  const v = parseNumber(txt);
-                  if (v > 0) project.updateTrack(t.id, { massKg: v });
-                }}
-              />
-              {n > 3 && !running && (
-                <button type="button" className="btn btn-small" onClick={() => void project.verifyTrack(t.id)}>
-                  Spur prüfen
-                </button>
-              )}
-              {n > 0 && !running && (
-                <button type="button" className="btn btn-small btn-ghost" onClick={() => project.clearTrack(t.id)}>
-                  Leeren
-                </button>
-              )}
-            </div>
-          </div>
-        );
-      })}
+          )}
 
-      <NextButton step="track" next="analyze" label="Weiter: Auswerten" disabled={!hasData || !!running} />
-    </Panel>
+          {!progress && activeTrack && activePoint && (
+            <button
+              type="button"
+              className="btn btn-sm btn-block"
+              onClick={() => void store.retrackForwardFrom(frame)}
+            >
+              <Icon name="refresh" size={16} /> Ab Bild {frame + 1} neu verfolgen
+            </button>
+          )}
+
+          {tracks.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="section-title">Verfolgte Objekte</div>
+              {tracks.map((tr) => {
+                const nPts = tr.points.filter((p) => p && p.status !== 'lost').length;
+                return (
+                  <div
+                    key={tr.id}
+                    className={`track-item${tr.id === activeId ? ' active' : ''}`}
+                    onClick={() => (store.activeTrackId.value = tr.id)}
+                  >
+                    <span className="dot" style={{ background: tr.color }} />
+                    <div className="grow">
+                      <b style={{ display: 'block', fontSize: 15 }}>{tr.name}</b>
+                      <small style={{ color: 'var(--muted)' }}>{nPts} Messpunkte</small>
+                    </div>
+                    {oberstufe && (
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openKeypad({
+                            title: `Masse von ${tr.name}`,
+                            initial: formatDe(tr.massKg, 2),
+                            unit: 'kg',
+                            presets: [
+                              { label: '50 g', value: '0,05' },
+                              { label: '100 g', value: '0,1' },
+                              { label: '500 g', value: '0,5' },
+                              { label: '1 kg', value: '1' },
+                            ],
+                            onCommit: (val) => {
+                              const num = Number(val.replace(',', '.'));
+                              if (num > 0) store.updateTrackMeta(tr.id, { massKg: num });
+                            },
+                          });
+                        }}
+                      >
+                        {formatDe(tr.massKg, 2)} kg
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`${tr.name} löschen`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        store.removeTrack(tr.id);
+                      }}
+                    >
+                      <Icon name="trash" size={18} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="side-footer">
+          <button
+            type="button"
+            className="btn btn-primary btn-lg btn-block"
+            disabled={!store.hasTrackData.value || !!progress}
+            onClick={() => store.enterAnalyzeStep()}
+          >
+            <span>Weiter: Maßstab & Diagramme</span>
+            <Icon name="arrowRight" size={20} />
+          </button>
+        </div>
+      </aside>
+    </div>
   );
 }

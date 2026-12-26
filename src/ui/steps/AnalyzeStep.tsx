@@ -1,949 +1,904 @@
-import { signal } from '@preact/signals';
-import { useEffect, useRef } from 'preact/hooks';
+/**
+ * Schritt 3 – Maßstab & Diagramme (Klasse 10 Pur + dezenter Oberstufe-Schalter):
+ *  - Beim ersten Betreten (falls Maßstab fehlt): ultra-simpler 1-Schritt-Maßstab-Fokus
+ *    mit blauer Linie + Finger-Lupe + Presets (0,5 m / 1 m / 2 m) + optional „Achse drehen“.
+ *  - Sofort danach: interaktive Diagramme (t-s & t-v, t-a, x-y) synchron zum Video,
+ *    Steigungsdreieck, Gerade/Parabel-Fit, Wertetabelle, 3-Stufen-Glättung,
+ *    1-Klick-Ergebnisbild (PNG) und CSV-Export.
+ */
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { ChartPreset, FitModelId, SmoothingLevel, Vec2 } from '../../core/types';
+import { buildCsv, downloadBlob } from '../../export/csv';
+import { renderReportPng } from '../../export/png-report';
 import {
-  MODELS,
-  areaUnder,
-  fit,
-  formatNum,
-  interpret,
+  computeSlopeReadout,
+  FIT_MODELS,
+  fitCurve,
+  formatDe,
+  formatSmart,
+  hasValidScale,
   metersPerPixel,
+  parseDeNumber,
   parseExpression,
-  parseNumber,
-  summarize,
-  toCsv,
+  scalePixelLength,
   worldToPixel,
-  type FitModelId,
-} from '../../analysis';
-import { Chart, baseDomain, chartCanvases, type LegendEntry } from '../../chart/Chart';
-import { extent, niceStep, type AxisSetting } from '../../chart/scale';
-import {
-  activeChart,
-  activeChartId,
-  addChart,
-  charts,
-  fitState,
-  patchChart,
-  removeChart,
-  type ChartState,
-  type Curve,
-} from '../../chart/store';
-import type { DataSeries } from '../../core/types';
-import { project } from '../../state/project';
+} from '../../physics';
+import { store } from '../../state/store';
 import { Icon } from '../Icons';
-import { NumField, openKeypad } from '../Keypad';
-import { Stage, drawPointMarker, type ViewApi } from '../Stage';
-import { fmt } from './common';
+import { ChartCanvas } from '../components/ChartCanvas';
+import { openKeypad } from '../components/Keypad';
+import { drawPointDot, VideoStage, type StageHandle, type StageTransform } from '../components/VideoStage';
 
-type Tab = 'axes' | 'fit' | 'plot' | 'values' | 'more';
-const tab = signal<Tab>('axes');
-const picker = signal<{ chartId: number; axis: 'x' | 'y' } | null>(null);
-const maximizedChart = signal<number | null>(null);
-/** Blendet Video und Auswertungswerkzeuge aus, damit die Diagramme den ganzen Platz bekommen. */
-export const chartsOnly = signal(false);
-const tableCols = signal<string[]>(['t', 'x', 'y', 'v']);
-
-const GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Zeit', ids: ['t'] },
-  { title: 'Ort', ids: ['x', 'y', 's', 'r', 'phi'] },
-  { title: 'Geschwindigkeit', ids: ['v', 'vx', 'vy'] },
-  { title: 'Beschleunigung', ids: ['a', 'ax', 'ay'] },
-  { title: 'Energie', ids: ['ekin', 'epot', 'eges'] },
-  { title: 'Impuls', ids: ['p', 'px', 'py'] },
+const PRESET_DEFS: { id: ChartPreset; label: string; x: string; y: string }[] = [
+  { id: 'ts_tv', label: 't-s & t-v', x: 't', y: 's' },
+  { id: 'ts', label: 't-s', x: 't', y: 's' },
+  { id: 'tv', label: 't-v', x: 't', y: 'v' },
+  { id: 'ta', label: 't-a', x: 't', y: 'a' },
+  { id: 'xy', label: 'x-y Bahn', x: 'x', y: 'y' },
 ];
 
-const CURVE_COLORS = ['#e6007e', '#00a3a3', '#8a5a00', '#3d5afe'];
+const KLASSE10_FITS: FitModelId[] = ['line', 'quad', 'const'];
+const OBERSTUFE_FITS: FitModelId[] = ['line', 'quad', 'const', 'prop', 'sine', 'dsine', 'exp', 'power', 'custom'];
 
-// ---------------------------------------------------------------------------------------
-// Video mit Stroboskop und Vektoren
-// ---------------------------------------------------------------------------------------
+const OBERSTUFE_COLS = ['t', 's', 'x', 'y', 'v', 'vx', 'vy', 'a', 'ax', 'ay', 'ekin', 'epot', 'eges', 'p'];
 
-export function AnalyzeStage() {
-  const meta = project.meta.value!;
-  const frame = project.frame.value;
-  const tracks = project.tracks.value;
-  const series = project.series.value;
-  const cal = project.calibration.value;
-  const strobe = project.strobe.value;
-  const vectors = project.vectors.value;
-  const tb = project.timeBase.value;
+export function AnalyzeStep() {
+  const clip = store.clip.value;
+  const series = store.series.value;
+  const tracks = store.tracks.value;
+  const cal = store.calibration.value;
+  const shift = store.shift.value;
+  const frame = store.frame.value;
+  const playing = store.playing.value;
+  const scaleMode = store.showScaleOverlay.value;
+  const fullCharts = store.chartsFullscreen.value;
+  const preset = store.chartPreset.value;
+  const tool = store.chartTool.value;
+  const smoothing = store.smoothing.value;
+  const fitModel = store.fitModel.value;
+  const customFormula = store.customFormula.value;
+  const fitRange = store.fitRange.value;
+  const slope = store.slopeTriangle.value;
+  const oberstufe = store.oberstufe.value;
+  const vectors = store.vectors.value;
 
-  function draw(ctx: CanvasRenderingContext2D, v: ViewApi): void {
-    const mpp = metersPerPixel(cal);
-    for (const t of tracks) {
-      if (strobe) {
-        const step = Math.max(1, Math.ceil((tb.endFrame - tb.startFrame) / 60));
-        for (let f = tb.startFrame; f <= tb.endFrame; f += step) {
-          const p = t.points[f];
-          if (!p || p.status === 'lost') continue;
-          const s = v.toScreen(p);
-          ctx.globalAlpha = f === frame ? 1 : 0.8;
-          drawPointMarker(ctx, s, t.color, p.status, 4);
-          ctx.globalAlpha = 1;
-        }
-      }
-      const cp = t.points[frame];
-      if (cp) drawPointMarker(ctx, v.toScreen(cp), t.color, cp.status, 8, true);
+  const [showAxisTools, setShowAxisTools] = useState(false);
+  const [reportPreview, setReportPreview] = useState<{ url: string; blob: Blob } | null>(null);
+  const [plotExpr, setPlotExpr] = useState('');
+  const [plotA, setPlotA] = useState(9.81);
+
+  if (!clip) return null;
+
+  // Aktuelle Diagramm-Achsen bestimmen
+  const activeDef = PRESET_DEFS.find((d) => d.id === preset) ?? PRESET_DEFS[0];
+  const primaryX = oberstufe && preset === 'tx' ? store.customXCol.value : activeDef.x;
+  const primaryY = oberstufe && preset === 'tx' ? store.customYCol.value : activeDef.y;
+
+  const firstSeries = series[0];
+  const xCol = firstSeries?.columns[primaryX];
+  const yCol = firstSeries?.columns[primaryY];
+
+  // Steigungsdreieck automatisch sinnvoll initialisieren, sobald Werkzeug gewählt wird
+  useEffect(() => {
+    if (tool !== 'slope' || !xCol || !yCol) return;
+    if (slope) return;
+    const validIdx: number[] = [];
+    for (let i = 0; i < xCol.values.length; i++) {
+      if (Number.isFinite(xCol.values[i]) && Number.isFinite(yCol.values[i])) validIdx.push(i);
     }
-    if (vectors) {
+    if (validIdx.length >= 2) {
+      const i1 = validIdx[Math.floor(validIdx.length * 0.2)];
+      const i2 = validIdx[Math.floor(validIdx.length * 0.8)];
+      store.slopeTriangle.value = {
+        x1: xCol.values[i1],
+        y1: yCol.values[i1],
+        x2: xCol.values[i2],
+        y2: yCol.values[i2],
+      };
+    }
+  }, [tool, primaryX, primaryY, xCol, yCol, slope]);
+
+  // Fit berechnen (wenn Werkzeug == 'fit')
+  const fitOut = useMemo(() => {
+    if (tool !== 'fit' || !xCol || !yCol) return null;
+    return fitCurve({
+      model: fitModel,
+      xCol,
+      yCol,
+      range: fitRange,
+      customFormula,
+    });
+  }, [tool, fitModel, xCol, yCol, fitRange, customFormula]);
+
+  const validFit = fitOut && fitOut.ok ? fitOut : null;
+
+  // Optionaler Oberstufen-Funktionsplot
+  const overlayFn = useMemo(() => {
+    if (!oberstufe || !plotExpr.trim()) return null;
+    const p = parseExpression(plotExpr);
+    if (!p.ok) return null;
+    return (x: number) => p.eval({ t: x, x, a: plotA, v0: 0, s0: 0 });
+  }, [oberstufe, plotExpr, plotA]);
+
+  // Video-Griffe im Maßstab-Modus
+  const axisLen = Math.min(clip.width, clip.height) * 0.22;
+  const handles: StageHandle[] = [];
+  if (scaleMode) {
+    handles.push(
+      { id: 'p1', pos: cal.p1, color: '#2563eb' },
+      { id: 'p2', pos: cal.p2, color: '#2563eb' },
+    );
+    if (showAxisTools) {
+      handles.push(
+        { id: 'origin', pos: cal.origin, color: '#ffffff', shape: 'diamond' },
+        {
+          id: 'axis',
+          pos: {
+            x: cal.origin.x + axisLen * Math.cos(cal.angleRad),
+            y: cal.origin.y - axisLen * Math.sin(cal.angleRad),
+          },
+          color: '#ff6b1a',
+          shape: 'square',
+        },
+      );
+    }
+  }
+
+  function drawVideoOverlay(ctx: CanvasRenderingContext2D, t: StageTransform): void {
+    // Stroboskop-Spur
+    for (const tr of tracks) {
+      const pts: { f: number; p: NonNullable<typeof tr.points[number]> }[] = [];
+      for (let f = 0; f < tr.points.length; f++) {
+        const p = tr.points[f];
+        if (p && p.status !== 'lost') pts.push({ f, p });
+      }
+      if (pts.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = tr.color + '88';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        pts.forEach(({ p }, idx) => {
+          const s = t.toScreen(p);
+          if (idx === 0) ctx.moveTo(s.x, s.y);
+          else ctx.lineTo(s.x, s.y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+      const step = Math.max(1, Math.ceil(pts.length / 55));
+      pts.forEach(({ f, p }, idx) => {
+        const cur = f === frame;
+        if (!cur && idx % step !== 0) return;
+        drawPointDot(ctx, t.toScreen(p), tr.color, p.status, cur ? 7.5 : 3.5, cur);
+      });
+    }
+
+    // Geschwindigkeits-Vektorpfeil im aktuellen Bild
+    if (vectors && !scaleMode) {
+      const mpp = metersPerPixel(cal);
       let vmax = 0;
       for (const s of series) {
-        const col = s.columns.v;
-        if (col) for (const x of col.values) if (Number.isFinite(x) && x > vmax) vmax = x;
+        for (const v of s.columns.v.values) if (Number.isFinite(v) && Math.abs(v) > vmax) vmax = Math.abs(v);
       }
-      if (vmax > 0) {
-        const tau = (0.12 * meta.width * mpp) / vmax;
+      if (vmax > 1e-6) {
+        const tau = (0.14 * clip!.width * mpp) / vmax;
         for (const s of series) {
           const i = s.frames.indexOf(frame);
-          const vx = s.columns.vx?.values[i];
-          const vy = s.columns.vy?.values[i];
-          const px = s.columns.x?.values[i];
-          const py = s.columns.y?.values[i];
-          if (i < 0 || ![vx, vy, px, py].every((q) => Number.isFinite(q))) continue;
-          const a = worldToPixel({ x: px!, y: py! }, cal);
-          const b = worldToPixel({ x: px! + vx! * tau, y: py! + vy! * tau }, cal);
-          const sa = v.toScreen(a);
-          const sb = v.toScreen(b);
-          const ang = Math.atan2(sb.y - sa.y, sb.x - sa.x);
+          if (i < 0) continue;
+          const px = s.columns.x.values[i];
+          const py = s.columns.y.values[i];
+          const vx = s.columns.vx.values[i];
+          const vy = s.columns.vy.values[i];
+          if (![px, py, vx, vy].every(Number.isFinite)) continue;
+          const a = t.toScreen(worldToPixel({ x: px, y: py }, frame, cal, shift));
+          const b = t.toScreen(worldToPixel({ x: px + vx * tau, y: py + vy * tau }, frame, cal, shift));
+          const ang = Math.atan2(b.y - a.y, b.x - a.x);
           ctx.save();
-          ctx.strokeStyle = '#ffffff';
-          ctx.fillStyle = '#ffffff';
-          ctx.lineWidth = 4;
-          ctx.shadowColor = 'rgba(0,0,0,.7)';
-          ctx.shadowBlur = 5;
+          ctx.strokeStyle = '#38bdf8';
+          ctx.fillStyle = '#38bdf8';
+          ctx.lineWidth = 3.5;
           ctx.beginPath();
-          ctx.moveTo(sa.x, sa.y);
-          ctx.lineTo(sb.x, sb.y);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
           ctx.stroke();
           ctx.beginPath();
-          ctx.moveTo(sb.x, sb.y);
-          ctx.lineTo(sb.x - 14 * Math.cos(ang - 0.4), sb.y - 14 * Math.sin(ang - 0.4));
-          ctx.lineTo(sb.x - 14 * Math.cos(ang + 0.4), sb.y - 14 * Math.sin(ang + 0.4));
+          ctx.moveTo(b.x, b.y);
+          ctx.lineTo(b.x - 12 * Math.cos(ang - 0.42), b.y - 12 * Math.sin(ang - 0.42));
+          ctx.lineTo(b.x - 12 * Math.cos(ang + 0.42), b.y - 12 * Math.sin(ang + 0.42));
           ctx.closePath();
           ctx.fill();
           ctx.restore();
         }
       }
     }
+
+    // Blaue Maßstabslinie
+    if (scaleMode || hasValidScale(cal)) {
+      const a = t.toScreen(cal.p1);
+      const b = t.toScreen(cal.p2);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = scaleMode ? 7 : 5;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = scaleMode ? 4 : 2.5;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      const lbl = `${formatSmart(cal.lengthM, 3)} m`;
+      ctx.font = '700 14px -apple-system, system-ui, sans-serif';
+      const tw = ctx.measureText(lbl).width + 14;
+      const mx = (a.x + b.x) * 0.5;
+      const my = (a.y + b.y) * 0.5 - 16;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(mx - tw * 0.5, my - 15, tw, 24);
+      ctx.fillStyle = '#93c5fd';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, mx, my + 2);
+      ctx.restore();
+    }
+
+    // Optionales Achsenkreuz (für schiefe Ebene / Koordinatensystem)
+    if (scaleMode && showAxisTools) {
+      const o = t.toScreen(cal.origin);
+      const len = axisLen * t.scale;
+      const ex = {
+        x: o.x + len * Math.cos(cal.angleRad) * (cal.flipX ? -1 : 1),
+        y: o.y - len * Math.sin(cal.angleRad) * (cal.flipX ? -1 : 1),
+      };
+      const ey = {
+        x: o.x + len * Math.sin(cal.angleRad) * (cal.flipY ? -1 : 1),
+        y: o.y - len * Math.cos(cal.angleRad) * (cal.flipY ? -1 : 1),
+      };
+      const drawArrow = (to: Vec2, color: string, txt: string) => {
+        const ang = Math.atan2(to.y - o.y, to.x - o.x);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(o.x, o.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(to.x, to.y);
+        ctx.lineTo(to.x - 11 * Math.cos(ang - 0.4), to.y - 11 * Math.sin(ang - 0.4));
+        ctx.lineTo(to.x - 11 * Math.cos(ang + 0.4), to.y - 11 * Math.sin(ang + 0.4));
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = '700 15px -apple-system, system-ui, sans-serif';
+        ctx.fillText(txt, to.x + 10 * Math.cos(ang), to.y + 10 * Math.sin(ang) + 5);
+        ctx.restore();
+      };
+      drawArrow(ex, '#ef4444', 'x');
+      drawArrow(ey, '#22c55e', 'y');
+    }
   }
-  return <Stage draw={draw} />;
-}
 
-// ---------------------------------------------------------------------------------------
-// Hilfen
-// ---------------------------------------------------------------------------------------
-
-function colLabel(series: DataSeries[], id: string): string {
-  const c = series.find((s) => s.columns[id])?.columns[id];
-  return c ? `${c.label} (${c.unit})` : id;
-}
-
-function download(name: string, blob: Blob): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
-
-function numText(v: number, digits = 4): string {
-  return formatNum(v, digits);
-}
-
-// ---------------------------------------------------------------------------------------
-// Hauptansicht
-// ---------------------------------------------------------------------------------------
-
-export function AnalysisPanel() {
-  const series = project.series.value;
-  const list = charts.value;
-  const activeId = activeChartId.value;
-  const frame = project.frame.value;
-  const fs = fitState.value;
-  const pk = picker.value;
-  const empty = series.every((s) => s.frames.length < 3);
-
-  if (empty) {
-    return (
-      <div className="panel-inner">
-        <h2 className="panel-title">4 · Auswerten</h2>
-        <p className="panel-lead">Es gibt noch keine Messpunkte. Verfolge zuerst ein Objekt.</p>
-        <button type="button" className="btn btn-primary btn-block" onClick={() => (project.step.value = 'track')}>
-          Zurück zum Verfolgen
-        </button>
-      </div>
-    );
+  function onHandleMove(id: string, pos: Vec2): void {
+    if (id === 'p1') store.setCalibration({ p1: pos, isSet: true });
+    else if (id === 'p2') store.setCalibration({ p2: pos, isSet: true });
+    else if (id === 'origin') store.setCalibration({ origin: pos, customOrigin: true });
+    else if (id === 'axis') {
+      let ang = Math.atan2(-(pos.y - cal.origin.y), pos.x - cal.origin.x);
+      const deg = (ang * 180) / Math.PI;
+      const snap = Math.round(deg / 90) * 90;
+      if (Math.abs(deg - snap) < 3) ang = (snap * Math.PI) / 180;
+      store.setCalibration({ angleRad: ang });
+    }
   }
 
-  const act = activeChart();
+  async function exportPng(): Promise<void> {
+    if (!clip) return;
+    try {
+      const blob = await renderReportPng({
+        title: store.title.value,
+        clip,
+        frameImage: store.frameImage.value,
+        tracks,
+        calibration: cal,
+        series,
+        xColId: primaryX,
+        yColId: primaryY,
+        fit: validFit,
+        slope: tool === 'slope' ? slope : null,
+      });
+      const url = URL.createObjectURL(blob);
+      setReportPreview({ url, blob });
+    } catch {
+      store.notify('Ergebnisbild konnte nicht erstellt werden.');
+    }
+  }
+
+  async function shareOrDownloadReport(): Promise<void> {
+    if (!reportPreview) return;
+    const filename = `${store.title.value.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]+/g, '_')}_Trak.png`;
+    const file = new File([reportPreview.blob], filename, { type: 'image/png' });
+    const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
+    if (nav.share && nav.canShare?.({ files: [file] })) {
+      try {
+        await nav.share({ files: [file], title: store.title.value });
+        return;
+      } catch {
+        /* Nutzer hat Teilen abgebrochen -> Download-Fallback anbieten */
+      }
+    }
+    downloadBlob(filename, reportPreview.blob);
+  }
+
+  function exportCsv(): void {
+    const csv = buildCsv(series, oberstufe);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const filename = `${store.title.value.replace(/[^a-zA-Z0-9äöüÄÖÜß_-]+/g, '_')}_Messwerte.csv`;
+    downloadBlob(filename, blob);
+    store.notify('CSV-Tabelle heruntergeladen.');
+  }
+
+  const slopeInfo = tool === 'slope' && slope && xCol && yCol ? computeSlopeReadout(slope, xCol, yCol) : null;
+  const availableFits = oberstufe ? OBERSTUFE_FITS : KLASSE10_FITS;
 
   return (
-    <div className="analysis">
-      <div className={`charts n${list.length}`}>
-        {list.map((c) => (
-          <ChartCard
-            key={c.id}
-            chart={c}
-            series={series}
-            frame={frame}
-            active={c.id === activeId}
-            fit={fs && fs.chartId === c.id && fs.result ? { trackId: fs.trackId, result: fs.result } : null}
-          />
-        ))}
-        <div className="chart-actions">
-          {list.length < 3 && (
-            <button type="button" className="btn btn-small add-chart" onClick={() => addChart()}>
-              <Icon name="plus" size={18} /> Diagramm
+    <div
+      className={`work-body analyze-layout${fullCharts && !scaleMode ? ' charts-full' : ''}${
+        scaleMode ? ' scale-focus' : ''
+      }`}
+    >
+      {/* Linke Seite: Video mit Stroboskop / Maßstab */}
+      <section className="stage-pane">
+        <VideoStage
+          handles={handles}
+          drawOverlay={drawVideoOverlay}
+          onHandleDown={() => store.checkpoint()}
+          onHandleMove={onHandleMove}
+          hint={
+            scaleMode
+              ? 'Ziehe die zwei blauen Punkte genau an die Enden deines Meterstabs'
+              : undefined
+          }
+        />
+
+        <div className="scrubber-bar">
+          <button type="button" className="icon-btn" onClick={() => store.togglePlay()} aria-label={playing ? 'Pause' : 'Abspielen'}>
+            <Icon name={playing ? 'pause' : 'play'} size={18} />
+          </button>
+          <div className="scrubber-track">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0, clip.count - 1)}
+              value={frame}
+              onInput={(e) => store.setFrame(Number((e.currentTarget as HTMLInputElement).value))}
+            />
+            <div className="scrubber-meta">
+              <span>Bild {frame + 1}/{clip.count}</span>
+              <span>t = {formatDe(clip.timesSec[frame] ?? 0, 2)} s</span>
+            </div>
+          </div>
+          {!scaleMode && (
+            <button
+              type="button"
+              className={`icon-btn${vectors ? ' on' : ''}`}
+              onClick={() => (store.vectors.value = !vectors)}
+              title="Geschwindigkeitspfeil ein-/ausblenden"
+            >
+              <Icon name="arrowRight" size={18} />
             </button>
           )}
-          <button type="button" className="btn btn-small" aria-pressed={chartsOnly.value} onClick={() => (chartsOnly.value = !chartsOnly.value)}>
-            <Icon name={chartsOnly.value ? 'collapse' : 'expand'} size={18} /> {chartsOnly.value ? 'Video & Werkzeuge' : 'Nur Diagramme'}
-          </button>
         </div>
-      </div>
+      </section>
 
-      {!chartsOnly.value && <div className="tools">
-        <div className="tabs" role="tablist">
-          {(
-            [
-              ['axes', 'Achsen'],
-              ['fit', 'Anpassung'],
-              ['plot', 'Funktion'],
-              ['values', 'Werte'],
-              ['more', 'Mehr'],
-            ] as [Tab, string][]
-          ).map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-selected={tab.value === id} className={`tab${tab.value === id ? ' on' : ''}`} onClick={() => (tab.value = id)}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="tab-body">
-          {tab.value === 'axes' && <AxesTab chart={act} series={series} />}
-          {tab.value === 'fit' && <FitTab chart={act} series={series} />}
-          {tab.value === 'plot' && <PlotTab chart={act} />}
-          {tab.value === 'values' && <ValuesTab chart={act} series={series} />}
-          {tab.value === 'more' && <MoreTab chart={act} series={series} />}
-        </div>
-      </div>}
-
-      {pk && <ColumnPicker series={series} />}
-    </div>
-  );
-}
-
-function ChartCard(props: {
-  chart: ChartState;
-  series: DataSeries[];
-  frame: number;
-  active: boolean;
-  fit: { trackId: string; result: import('../../analysis').FitResult } | null;
-}) {
-  const { chart, series } = props;
-  const maxed = maximizedChart.value === chart.id;
-  useEffect(() => {
-    if (!maxed) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') maximizedChart.value = null;
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [maxed]);
-  const legend: LegendEntry[] = [];
-  if (maxed) {
-    const cx = series.find((s) => s.columns[chart.x])?.columns[chart.x];
-    const cy = series.find((s) => s.columns[chart.y])?.columns[chart.y];
-    if (props.fit && cx && cy) {
-      legend.push({ color: '#7b2dd6', dashed: false, text: `Anpassung (${MODELS[props.fit.result.model].label}): ${formulaText(props.fit.result, cy.label, cx.label)}   R² = ${numText(props.fit.result.r2, 4)}` });
-    }
-    for (const cv of chart.curves) {
-      if (cv.visible) legend.push({ color: cv.color, dashed: true, text: curveText(cv, cy?.label ?? chart.y) });
-    }
-  }
-  return (
-    <div className={`chart-card${props.active ? ' active' : ''}${maxed ? ' maximized' : ''}`} onPointerDown={() => (activeChartId.value = chart.id)}>
-      <div className="chart-head">
-        <button type="button" className="axis-btn" onClick={() => (picker.value = { chartId: chart.id, axis: 'y' })}>
-          {colLabel(series, chart.y)}
-        </button>
-        <span className="vs">gegen</span>
-        <button type="button" className="axis-btn" onClick={() => (picker.value = { chartId: chart.id, axis: 'x' })}>
-          {colLabel(series, chart.x)}
-        </button>
-        <span className="grow" />
-        <div className="modes" role="group" aria-label="Werkzeug">
-          {(
-            [
-              ['cursor', 'Ablesen'],
-              ['range', 'Bereich'],
-              ['tangent', 'Tangente'],
-            ] as [ChartState['mode'], string][]
-          ).map(([m, label]) => (
-            <button key={m} type="button" className={`seg${chart.mode === m ? ' on' : ''}`} onClick={() => patchChart(chart.id, { mode: m, tangent: m === 'tangent' ? chart.tangent : null })}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {chart.view && (
-          <button type="button" className="icon-btn small" aria-label="Alles zeigen" onClick={() => patchChart(chart.id, { view: null })}>
-            <Icon name="zoomreset" size={20} />
-          </button>
-        )}
-        <button
-          type="button"
-          className="icon-btn small"
-          aria-label={maxed ? 'Diagramm verkleinern' : 'Diagramm auf ganze Seite vergrößern'}
-          onClick={() => (maximizedChart.value = maxed ? null : chart.id)}
-        >
-          <Icon name={maxed ? 'collapse' : 'expand'} size={20} />
-        </button>
-        {charts.value.length > 1 && !maxed && (
-          <button type="button" className="icon-btn small" aria-label="Diagramm entfernen" onClick={() => removeChart(chart.id)}>
-            <Icon name="close" size={20} />
-          </button>
-        )}
-      </div>
-      <div className="chart-area">
-        <Chart
-          chart={chart}
-          series={series}
-          frame={props.frame}
-          activeTrackId={project.activeTrackId.value}
-          fit={props.fit}
-          legend={legend}
-          onCursor={(f) => project.setFrame(f)}
-          onActivate={() => (activeChartId.value = chart.id)}
-        />
-        {chart.tangent && chart.mode === 'tangent' && (
-          <div className="chart-badge">
-            Steigung = {numText(chart.tangent.slope)} {unitRatio(series, chart)}
-          </div>
-        )}
-        {chart.mode === 'range' && !chart.range && <div className="chart-badge soft">Ziehe im Diagramm einen Bereich auf</div>}
-      </div>
-    </div>
-  );
-}
-
-function unitRatio(series: DataSeries[], chart: ChartState): string {
-  const cx = series.find((s) => s.columns[chart.x])?.columns[chart.x];
-  const cy = series.find((s) => s.columns[chart.y])?.columns[chart.y];
-  return cx && cy ? `${cy.unit}/${cx.unit}` : '';
-}
-
-function ColumnPicker(props: { series: DataSeries[] }) {
-  const pk = picker.value!;
-  const first = props.series[0];
-  const chart = charts.value.find((c) => c.id === pk.chartId);
-  if (!chart || !first) return null;
-  return (
-    <div className="sheet-backdrop" onPointerDown={(e) => e.target === e.currentTarget && (picker.value = null)}>
-      <div className="sheet" role="dialog" aria-label="Größe wählen">
-        <div className="sheet-head">
-          <b>{pk.axis === 'x' ? 'Was soll waagerecht stehen?' : 'Was soll senkrecht stehen?'}</b>
-          <button type="button" className="icon-btn" aria-label="Schließen" onClick={() => (picker.value = null)}>
-            <Icon name="close" />
-          </button>
-        </div>
-        {GROUPS.map((g) => {
-          const ids = g.ids.filter((id) => first.columns[id]);
-          if (!ids.length) return null;
-          return (
-            <div key={g.title} className="pick-group">
-              <div className="section-label">{g.title}</div>
-              <div className="chips">
-                {ids.map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={`chip big${(pk.axis === 'x' ? chart.x : chart.y) === id ? ' on' : ''}`}
-                    onClick={() => {
-                      patchChart(chart.id, pk.axis === 'x' ? { x: id, view: null, range: null, tangent: null } : { y: id, view: null, range: null, tangent: null });
-                      picker.value = null;
-                    }}
-                  >
-                    {first.columns[id].label}
-                    <small>{first.columns[id].unit}</small>
-                  </button>
-                ))}
-              </div>
+      {/* Rechte Seite: entweder 1-Schritt-Maßstab-Drawer ODER Diagramm-Studio */}
+      <section className="analyze-pane">
+        {scaleMode ? (
+          <div className="side-scroll" style={{ background: 'var(--surface)', height: '100%' }}>
+            <div>
+              <h2 style={{ margin: '0 0 6px', fontSize: 20 }}>Maßstab festlegen</h2>
+              <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14.5 }}>
+                Ziehe die <b style={{ color: '#2563eb' }}>blauen Punkte</b> im Bild an eine bekannte Länge (z. B. Meterstab) und wähle ihre echte Länge:
+              </p>
             </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
-// ---------------------------------------------------------------------------------------
-// Achsen: frei wählbare Skaleneinteilung
-// ---------------------------------------------------------------------------------------
-
-function AxisEditor(props: { chart: ChartState; axis: 'x' | 'y'; series: DataSeries[] }) {
-  const { chart, axis } = props;
-  const setting = axis === 'x' ? chart.xAxis : chart.yAxis;
-  const key = axis === 'x' ? 'xAxis' : 'yAxis';
-  const col = props.series.find((s) => s.columns[axis === 'x' ? chart.x : chart.y])?.columns[axis === 'x' ? chart.x : chart.y];
-  const unit = col?.unit ?? '';
-  const upd = (p: Partial<AxisSetting>): void => patchChart(chart.id, { [key]: { ...setting, ...p }, view: null } as Partial<ChartState>);
-  const num = (v: number) => (Number.isFinite(v) ? numText(v, 5).replace(/,?0+$/, '') : '');
-
-  function goManual(): void {
-    // Start bei dem, was man gerade sieht
-    const d = chart.view ?? baseDomain(chart, props.series);
-    const lo = axis === 'x' ? d.x0 : d.y0;
-    const hi = axis === 'x' ? d.x1 : d.y1;
-    const step = niceStep(hi - lo, 6);
-    upd({ auto: false, min: Math.floor(lo / step) * step, max: Math.ceil(hi / step) * step, step });
-  }
-
-  return (
-    <div className="axis-editor">
-      <div className="axis-title">
-        <b>{axis === 'x' ? 'Waagerechte Achse' : 'Senkrechte Achse'}</b>
-        <span className="muted">{col ? `${col.label} in ${unit}` : ''}</span>
-      </div>
-      <div className="chips">
-        <button type="button" className={`chip${setting.auto ? ' on' : ''}`} onClick={() => upd({ auto: true })}>
-          Automatisch
-        </button>
-        <button type="button" className={`chip${!setting.auto ? ' on' : ''}`} onClick={() => (setting.auto ? goManual() : undefined)}>
-          Selbst einstellen
-        </button>
-      </div>
-      {!setting.auto && (
-        <div className="axis-fields">
-          <NumField label="von" unit={unit} value={num(setting.min)} onCommit={(t) => { const v = parseNumber(t); if (Number.isFinite(v)) upd({ min: v }); }} />
-          <NumField label="bis" unit={unit} value={num(setting.max)} onCommit={(t) => { const v = parseNumber(t); if (Number.isFinite(v)) upd({ max: v }); }} />
-          <NumField
-            label="Strich alle"
-            unit={unit}
-            value={setting.step ? num(setting.step) : ''}
-            placeholder="automatisch"
-            hint="Abstand zwischen zwei Hauptstrichen, z. B. 0,5"
-            onCommit={(t) => { const v = parseNumber(t); if (v > 0) upd({ step: v }); }}
-          />
-          <div className="field">
-            <span className="field-label">Zwischenstriche</span>
-            <div className="chips tight">
-              {[
-                [0, 'keine'],
-                [1, '2 Teile'],
-                [4, '5 Teile'],
-                [9, '10 Teile'],
-              ].map(([m, label]) => (
-                <button key={m} type="button" className={`chip${setting.minor === m ? ' on' : ''}`} onClick={() => upd({ minor: m as number })}>
-                  {label}
+            <div className="chips">
+              {[0.2, 0.5, 1, 2].map((len) => (
+                <button
+                  key={len}
+                  type="button"
+                  className={`chip${Math.abs(cal.lengthM - len) < 1e-6 && cal.isSet ? ' on' : ''}`}
+                  onClick={() => store.setCalibration({ lengthM: len, isSet: true }, true)}
+                >
+                  {formatSmart(len, 2)} m
                 </button>
               ))}
+              <button
+                type="button"
+                className="chip"
+                onClick={() =>
+                  openKeypad({
+                    title: 'Bekannte Länge in Metern',
+                    initial: formatSmart(cal.lengthM, 3),
+                    unit: 'm',
+                    presets: [
+                      { label: '10 cm (0,1 m)', value: '0,1' },
+                      { label: '30 cm (0,3 m)', value: '0,3' },
+                      { label: '50 cm (0,5 m)', value: '0,5' },
+                      { label: '1 m', value: '1' },
+                      { label: '2 m', value: '2' },
+                    ],
+                    onCommit: (txt) => {
+                      const v = parseDeNumber(txt);
+                      if (v > 0) store.setCalibration({ lengthM: v, isSet: true }, true);
+                    },
+                  })
+                }
+              >
+                Eigene Länge …
+              </button>
+            </div>
+
+            <div className="info-box">
+              <b>{Math.round(scalePixelLength(cal))} Pixel = {formatSmart(cal.lengthM, 3)} m</b>
+              <div>1 Pixel ≈ {formatDe(metersPerPixel({ ...cal, isSet: true }) * 1000, 1)} mm</div>
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setShowAxisTools(!showAxisTools)}
+              >
+                <Icon name="rotate" size={16} />
+                <span>{showAxisTools ? 'Achsen-Werkzeuge ausblenden' : 'Optional: Achse drehen (schiefe Ebene)'}</span>
+              </button>
+              {showAxisTools && (
+                <div className="row-wrap" style={{ marginTop: 10 }}>
+                  <button type="button" className="btn btn-sm btn-soft" onClick={() => store.alignAxisToTrack()}>
+                    Achse entlang der Bahn ausrichten
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => store.setCalibration({ angleRad: 0 }, true)}
+                  >
+                    Waagerecht (0°)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm${cal.flipY ? ' on' : ''}`}
+                    onClick={() => store.setCalibration({ flipY: !cal.flipY }, true)}
+                  >
+                    y umdrehen
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg btn-block"
+                onClick={() => {
+                  store.setCalibration({ isSet: true });
+                  store.showScaleOverlay.value = false;
+                }}
+              >
+                <Icon name="check" size={20} />
+                <span>Fertig → Diagramme anzeigen</span>
+              </button>
+              {!cal.isSet && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost btn-block"
+                  onClick={() => (store.showScaleOverlay.value = false)}
+                >
+                  Erstmal ohne Maßstab (in Pixeln) ansehen
+                </button>
+              )}
             </div>
           </div>
-          {setting.step !== null && (
-            <button type="button" className="btn btn-small btn-ghost" onClick={() => upd({ step: null })}>
-              Strichabstand automatisch
-            </button>
-          )}
+        ) : (
+          <>
+            {/* Obere Diagramm-Steuerleiste */}
+            <div className="analyze-top">
+              <div className="seg-group" role="tablist" aria-label="Diagrammart">
+                {PRESET_DEFS.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={preset === d.id}
+                    className={`seg-btn${preset === d.id ? ' on' : ''}`}
+                    onClick={() => {
+                      store.chartPreset.value = d.id;
+                      store.slopeTriangle.value = null;
+                      store.fitRange.value = null;
+                    }}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+                {oberstufe && (
+                  <button
+                    type="button"
+                    className={`seg-btn${preset === 'tx' ? ' on' : ''}`}
+                    onClick={() => {
+                      store.chartPreset.value = 'tx';
+                      store.slopeTriangle.value = null;
+                      store.fitRange.value = null;
+                    }}
+                  >
+                    Frei
+                  </button>
+                )}
+              </div>
+
+              <span className="grow" />
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => (store.showScaleOverlay.value = true)}
+              >
+                <Icon name="ruler" size={16} />
+                <span>{hasValidScale(cal) ? `${formatSmart(cal.lengthM, 2)} m` : 'Maßstab'}</span>
+              </button>
+
+              <button type="button" className="btn btn-sm btn-soft" onClick={() => void exportPng()}>
+                <Icon name="image" size={16} />
+                <span>Bild</span>
+              </button>
+
+              <button type="button" className="btn btn-sm" onClick={exportCsv}>
+                <Icon name="download" size={16} />
+                <span>CSV</span>
+              </button>
+
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => (store.chartsFullscreen.value = !fullCharts)}
+                aria-label={fullCharts ? 'Video wieder zeigen' : 'Nur Diagramme'}
+                title={fullCharts ? 'Video wieder zeigen' : 'Diagramme vergrößern'}
+              >
+                <Icon name={fullCharts ? 'collapse' : 'expand'} size={18} />
+              </button>
+            </div>
+
+            {/* Freie Achsenwahl im Oberstufen-Modus */}
+            {oberstufe && preset === 'tx' && firstSeries && (
+              <div className="analyze-top" style={{ background: 'var(--violet-soft)', borderBottomColor: '#ddd6fe' }}>
+                <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--violet)' }}>y-Achse:</span>
+                <div className="chips">
+                  {OBERSTUFE_COLS.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`chip${store.customYCol.value === id ? ' on' : ''}`}
+                      style={{ minHeight: 32, padding: '0 10px', fontSize: 13 }}
+                      onClick={() => (store.customYCol.value = id)}
+                    >
+                      {firstSeries.columns[id]?.shortLabel ?? id}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Diagramm-Fläche ODER Wertetabelle */}
+            <div className="analyze-charts">
+              {tool === 'table' && firstSeries ? (
+                <div className="data-table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        {['t', 's', 'v', 'a', ...(oberstufe ? ['x', 'y', 'ekin', 'epot'] : [])].map((id) => {
+                          const c = firstSeries.columns[id];
+                          return (
+                            <th key={id}>
+                              {c?.shortLabel ?? id} ({c?.unit})
+                            </th>
+                          );
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Array.from({ length: firstSeries.frames.length }, (_, i) => {
+                        const fIdx = firstSeries.frames[i];
+                        const cols = ['t', 's', 'v', 'a', ...(oberstufe ? ['x', 'y', 'ekin', 'epot'] : [])];
+                        return (
+                          <tr
+                            key={fIdx}
+                            className={fIdx === frame ? 'cur' : ''}
+                            onClick={() => store.setFrame(fIdx)}
+                          >
+                            {cols.map((id) => (
+                              <td key={id}>{formatDe(firstSeries.columns[id]?.values[i] ?? NaN, 3)}</td>
+                            ))}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <>
+                  <div className="chart-box">
+                    <div className="chart-box-head">
+                      <span>
+                        {xCol?.shortLabel}-{yCol?.shortLabel}-Diagramm
+                        <small style={{ color: 'var(--muted)', fontWeight: 500, marginLeft: 8 }}>
+                          {yCol?.label} ({yCol?.unit})
+                        </small>
+                      </span>
+                      {fitRange && tool === 'fit' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => (store.fitRange.value = null)}
+                        >
+                          Ganzen Bereich nutzen
+                        </button>
+                      )}
+                    </div>
+                    <ChartCanvas
+                      series={series}
+                      xColId={primaryX}
+                      yColId={primaryY}
+                      frame={frame}
+                      tool={tool}
+                      fit={validFit}
+                      fitRange={fitRange}
+                      slope={tool === 'slope' ? slope : null}
+                      overlayFn={overlayFn}
+                      onSelectFrame={(f) => store.setFrame(f)}
+                      onChangeSlope={(tri) => (store.slopeTriangle.value = tri)}
+                      onChangeFitRange={(r) => (store.fitRange.value = r)}
+                    />
+                  </div>
+
+                  {preset === 'ts_tv' && (
+                    <div className="chart-box">
+                      <div className="chart-box-head">
+                        <span>
+                          t-v-Diagramm
+                          <small style={{ color: 'var(--muted)', fontWeight: 500, marginLeft: 8 }}>
+                            Geschwindigkeit v ({firstSeries?.columns.v.unit})
+                          </small>
+                        </span>
+                      </div>
+                      <ChartCanvas
+                        series={series}
+                        xColId="t"
+                        yColId="v"
+                        frame={frame}
+                        tool="cursor"
+                        fit={null}
+                        fitRange={null}
+                        slope={null}
+                        onSelectFrame={(f) => store.setFrame(f)}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Untere Auswertungs-Werkzeugleiste */}
+            <div className="analyze-drawer">
+              <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+                <div className="seg-group" role="group" aria-label="Werkzeug">
+                  <button
+                    type="button"
+                    className={`seg-btn${tool === 'cursor' ? ' on' : ''}`}
+                    onClick={() => (store.chartTool.value = 'cursor')}
+                  >
+                    <Icon name="hand" size={16} /> Ablesen
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn${tool === 'slope' ? ' on' : ''}`}
+                    onClick={() => {
+                      store.slopeTriangle.value = null;
+                      store.chartTool.value = 'slope';
+                    }}
+                  >
+                    <Icon name="slope" size={16} /> Steigungsdreieck
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn${tool === 'fit' ? ' on' : ''}`}
+                    onClick={() => (store.chartTool.value = 'fit')}
+                  >
+                    <Icon name="curve" size={16} /> Kurve anpassen
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn${tool === 'table' ? ' on' : ''}`}
+                    onClick={() => (store.chartTool.value = 'table')}
+                  >
+                    <Icon name="table" size={16} /> Tabelle
+                  </button>
+                </div>
+
+                {/* 3-Stufen-Glättung */}
+                <div className="row" style={{ gap: 6 }}>
+                  <span style={{ fontSize: 13, color: 'var(--muted)', fontWeight: 600 }}>Glättung:</span>
+                  <div className="seg-group">
+                    {(
+                      [
+                        ['raw', 'Roh'],
+                        ['normal', 'Normal'],
+                        ['smooth', 'Glatt'],
+                      ] as [SmoothingLevel, string][]
+                    ).map(([lv, lbl]) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        className={`seg-btn${smoothing === lv ? ' on' : ''}`}
+                        style={{ minHeight: 32, padding: '0 10px', fontSize: 13 }}
+                        onClick={() => (store.smoothing.value = lv)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Steigungsdreieck-Ausgabe */}
+              {tool === 'slope' && slopeInfo && xCol && yCol && (
+                <div className="result-banner green">
+                  <b>
+                    {slopeInfo.label}: {slopeInfo.symbol} = {formatSmart(slopeInfo.slope, 3)} {slopeInfo.unit}
+                  </b>
+                  <span>
+                    Δ{yCol.shortLabel} = {formatSmart(slopeInfo.dy, 3)} {yCol.unit} · Δ{xCol.shortLabel} ={' '}
+                    {formatSmart(slopeInfo.dx, 3)} {xCol.unit} · Ziehe die zwei grünen Punkte im Diagramm!
+                  </span>
+                </div>
+              )}
+
+              {/* Kurven-Anpassung (Fit) */}
+              {tool === 'fit' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="chips">
+                    {availableFits.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`chip${fitModel === m ? ' on' : ''}`}
+                        style={{ minHeight: 36 }}
+                        onClick={() => (store.fitModel.value = m)}
+                      >
+                        {FIT_MODELS[m].label}
+                      </button>
+                    ))}
+                    {oberstufe && fitModel === 'custom' && (
+                      <button
+                        type="button"
+                        className="chip"
+                        onClick={() =>
+                          openKeypad({
+                            title: 'Eigene Fit-Formel',
+                            initial: customFormula,
+                            mode: 'formula',
+                            onCommit: (f) => (store.customFormula.value = f),
+                          })
+                        }
+                      >
+                        Formel: {customFormula}
+                      </button>
+                    )}
+                  </div>
+
+                  {fitOut && !fitOut.ok && <div className="warn-box">{fitOut.error}</div>}
+                  {validFit && (
+                    <div className="result-banner">
+                      <b>
+                        {validFit.formulaText} &nbsp;·&nbsp; R² = {formatDe(validFit.r2, 4)}
+                      </b>
+                      {validFit.physicsHint.map((line) => (
+                        <span key={line}>{line}</span>
+                      ))}
+                      <small style={{ color: 'var(--muted)' }}>
+                        Tipp: Ziehe im Diagramm einen Teilbereich auf, um z. B. nur die Fallphase anzupassen.
+                      </small>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Oberstufe: schneller Funktionsplotter mit Parameter-Regler */}
+              {oberstufe && tool === 'cursor' && (
+                <div className="row-wrap" style={{ fontSize: 13.5 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      openKeypad({
+                        title: 'Funktion einzeichnen (Parameter a)',
+                        initial: plotExpr || '0,5*a*t^2',
+                        mode: 'formula',
+                        presets: [
+                          { label: '½·a·t²', value: '0,5*a*t^2' },
+                          { label: 'a·t', value: 'a*t' },
+                          { label: 'sin(a·t)', value: 'sin(a*t)' },
+                        ],
+                        onCommit: (f) => setPlotExpr(f),
+                      })
+                    }
+                  >
+                    {plotExpr ? `Funktion: y = ${plotExpr}` : '+ Funktion einzeichnen'}
+                  </button>
+                  {plotExpr && (
+                    <>
+                      <label className="row" style={{ gap: 8 }}>
+                        <b>a = {formatDe(plotA, 2)}</b>
+                        <input
+                          type="range"
+                          min={-20}
+                          max={20}
+                          step={0.1}
+                          value={plotA}
+                          onInput={(e) => setPlotA(Number((e.currentTarget as HTMLInputElement).value))}
+                        />
+                      </label>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setPlotExpr('')}>
+                        Ausblenden
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* Ergebnisbild-Vorschau-Modal (ideal für iPadOS 15 Safari: Teilen oder Gedrückt halten -> Fotos) */}
+      {reportPreview && (
+        <div
+          className="modal-backdrop"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              URL.revokeObjectURL(reportPreview.url);
+              setReportPreview(null);
+            }
+          }}
+        >
+          <div className="modal-card wide" role="dialog" aria-label="Ergebnisbild">
+            <div className="row">
+              <b className="grow" style={{ fontSize: 18 }}>
+                Ergebnisbild (PNG)
+              </b>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  URL.revokeObjectURL(reportPreview.url);
+                  setReportPreview(null);
+                }}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            <img src={reportPreview.url} alt="Trak Ergebnisbild" className="report-preview-img" />
+            <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+              <small style={{ color: 'var(--muted)' }}>
+                iPad-Tipp: Tippe auf „Teilen / Sichern“ oder halte den Finger lange auf das Bild → „Zu Fotos hinzufügen“.
+              </small>
+              <button type="button" className="btn btn-primary" onClick={() => void shareOrDownloadReport()}>
+                <Icon name="download" size={18} /> Teilen / Sichern
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 }
-
-function AxesTab(props: { chart: ChartState; series: DataSeries[] }) {
-  const c = props.chart;
-  return (
-    <div className="tab-grid">
-      <AxisEditor chart={c} axis="x" series={props.series} />
-      <AxisEditor chart={c} axis="y" series={props.series} />
-      <div className="axis-editor">
-        <div className="axis-title">
-          <b>Darstellung</b>
-        </div>
-        <label className="check-row">
-          <input type="checkbox" checked={c.grid} onChange={(e) => patchChart(c.id, { grid: (e.currentTarget as HTMLInputElement).checked })} />
-          <span>Gitternetz</span>
-        </label>
-        <label className="check-row">
-          <input type="checkbox" checked={c.lines} onChange={(e) => patchChart(c.id, { lines: (e.currentTarget as HTMLInputElement).checked })} />
-          <span>Punkte verbinden</span>
-        </label>
-        <button type="button" className="btn btn-small" onClick={() => patchChart(c.id, { view: null })}>
-          Alles zeigen
-        </button>
-        <p className="hint">Zoomen: zwei Finger auseinander ziehen. Waagerecht = nur x, senkrecht = nur y, schräg = beide. Doppeltippen zeigt wieder alles.</p>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------------------
-// Anpassung
-// ---------------------------------------------------------------------------------------
-
-const MODEL_ORDER: FitModelId[] = ['prop', 'line', 'quad', 'cubic', 'exp', 'decay', 'power', 'hyper', 'sine', 'dsine', 'gauss', 'custom'];
-
-function FitTab(props: { chart: ChartState; series: DataSeries[] }) {
-  const { chart, series } = props;
-  const fs = fitState.value;
-  const model = fs && fs.chartId === chart.id ? fs.model : 'line';
-  const formula = fs && fs.chartId === chart.id ? fs.formula : 'a*x^2 + b';
-  const trackId = (series.find((s) => s.trackId === project.activeTrackId.value) ?? series[0])?.trackId ?? '';
-  const s = series.find((q) => q.trackId === trackId);
-
-  const key = `${chart.id}|${model}|${formula}|${trackId}|${chart.x}|${chart.y}|${chart.range?.x0}|${chart.range?.x1}|${project.smoothingSec.value}|${project.onlyConfident.value}|${project.timeBase.value.timeScale}`;
-  useEffect(() => {
-    if (!s) return;
-    const cx = s.columns[chart.x];
-    const cy = s.columns[chart.y];
-    if (!cx || !cy) return;
-    const r = chart.range ? { x0: Math.min(chart.range.x0, chart.range.x1), x1: Math.max(chart.range.x0, chart.range.x1) } : null;
-    const out = fit({ model, x: cx.values, y: cy.values, range: r, formula });
-    fitState.value = {
-      chartId: chart.id,
-      trackId,
-      model,
-      formula,
-      result: out.ok ? out : null,
-      error: out.ok ? null : out.error,
-    };
-  }, [key]);
-
-  const set = (patch: Partial<{ model: FitModelId; formula: string }>): void => {
-    fitState.value = { chartId: chart.id, trackId, model, formula, result: null, error: null, ...patch };
-  };
-
-  const res = fs && fs.chartId === chart.id ? fs.result : null;
-  const err = fs && fs.chartId === chart.id ? fs.error : null;
-  const cy = s?.columns[chart.y];
-  const cx = s?.columns[chart.x];
-
-  return (
-    <div className="tab-grid">
-      <div className="axis-editor wide">
-        <div className="axis-title">
-          <b>Welche Kurve passt?</b>
-        </div>
-        <div className="chips">
-          {MODEL_ORDER.map((m) => (
-            <button key={m} type="button" className={`chip${model === m && fs?.chartId === chart.id ? ' on' : ''}`} onClick={() => set({ model: m })}>
-              {MODELS[m].label}
-            </button>
-          ))}
-        </div>
-        {model === 'custom' && (
-          <NumField
-            wide
-            label="Formel (x ist die waagerechte Größe)"
-            mode="formula"
-            value={formula}
-            vars={['x', 'a', 'b', 'c']}
-            hint="Alles außer x wird als Parameter angepasst, z. B. a*x^2 + b"
-            onCommit={(t) => set({ formula: t })}
-          />
-        )}
-        <div className="row wrap">
-          <button type="button" className={`btn btn-small${chart.mode === 'range' ? ' on' : ''}`} onClick={() => patchChart(chart.id, { mode: 'range' })}>
-            Bereich im Diagramm wählen
-          </button>
-          {chart.range && (
-            <button type="button" className="btn btn-small btn-ghost" onClick={() => patchChart(chart.id, { range: null })}>
-              Bereich löschen
-            </button>
-          )}
-          {chart.range && (
-            <span className="muted">
-              {numText(Math.min(chart.range.x0, chart.range.x1), 3)} bis {numText(Math.max(chart.range.x0, chart.range.x1), 3)} {cx?.unit}
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="axis-editor wide">
-        {err && <div className="warn-box">{err}</div>}
-        {res && cy && cx && (
-          <>
-            <div className="fit-formula">{formulaText(res, cy.label, cx.label)}</div>
-            <table className="fit-table">
-              <tbody>
-                {res.params.map((p, i) => (
-                  <tr key={p}>
-                    <th>{p}</th>
-                    <td>
-                      {numText(res.values[i])} <span className="muted">± {numText(res.errors[i], 2)}</span>
-                    </td>
-                  </tr>
-                ))}
-                <tr>
-                  <th>R²</th>
-                  <td>{numText(res.r2, 5)}</td>
-                </tr>
-                <tr>
-                  <th>Abweichung (RMS)</th>
-                  <td>
-                    {numText(res.rmse)} {cy.unit}
-                  </td>
-                </tr>
-                <tr>
-                  <th>Punkte</th>
-                  <td>{res.n}</td>
-                </tr>
-              </tbody>
-            </table>
-            {interpret(res, chart.y, chart.x, cy.unit).map((line) => (
-              <div key={line} className="interp">
-                <Icon name="info" size={18} /> {line}
-              </div>
-            ))}
-            <button
-              type="button"
-              className="btn btn-small"
-              onClick={() => {
-                const params: Curve['params'] = {};
-                const text = model === 'custom' ? formula : MODELS[model].formula.replace(/^y\s*=\s*/, '');
-                if (model === 'custom') res.params.forEach((p, i) => (params[p] = mkParam(res.values[i])));
-                else return;
-                const c: Curve = { id: Date.now(), text, params, color: CURVE_COLORS[chart.curves.length % CURVE_COLORS.length], visible: true };
-                patchChart(chart.id, { curves: [...chart.curves, c] });
-                tab.value = 'plot';
-              }}
-              hidden={model !== 'custom'}
-            >
-              Als Funktion übernehmen
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function formulaText(res: import('../../analysis').FitResult, y: string, x: string): string {
-  const v = res.values.map((n) => numText(n, 4));
-  const t = (s: string) => s.replace(/\+ −/g, '− ');
-  switch (res.model) {
-    case 'prop': return `${y} = ${v[0]}·${x}`;
-    case 'line': return t(`${y} = ${v[0]}·${x} + ${v[1]}`);
-    case 'quad': return t(`${y} = ${v[0]}·${x}² + ${v[1]}·${x} + ${v[2]}`);
-    case 'cubic': return t(`${y} = ${v[0]}·${x}³ + ${v[1]}·${x}² + ${v[2]}·${x} + ${v[3]}`);
-    case 'exp': return `${y} = ${v[0]}·e^(${v[1]}·${x})`;
-    case 'decay': return `${y} = ${v[0]}·e^(−${x}/${v[1]}) + ${v[2]}`;
-    case 'power': return `${y} = ${v[0]}·${x}^${v[1]}`;
-    case 'hyper': return `${y} = ${v[0]}/${x} + ${v[1]}`;
-    case 'sine': return `${y} = ${v[0]}·sin(${v[1]}·${x} + ${v[2]}) + ${v[3]}`;
-    case 'dsine': return `${y} = ${v[0]}·e^(−${v[1]}·${x})·sin(${v[2]}·${x} + ${v[3]}) + ${v[4]}`;
-    case 'gauss': return `${y} = ${v[0]}·e^(−(${x}−${v[1]})²/(2·${v[2]}²)) + ${v[3]}`;
-    default: return res.params.map((p, i) => `${p} = ${v[i]}`).join(', ');
-  }
-}
-
-function curveText(cv: Curve, y: string): string {
-  const names = Object.keys(cv.params);
-  const pars = names.map((n) => `${n} = ${numText(cv.params[n].value, 3)}`).join(', ');
-  const body = cv.text.trim();
-  const head = /^[a-zA-Z]\w*\s*(\(\s*\w+\s*\))?\s*=/.test(body) ? body : `${y} = ${body}`;
-  return pars ? `${head}   (${pars})` : head;
-}
-
-function mkParam(value: number): Curve['params'][string] {
-  const span = Math.max(10, Math.abs(value) * 2);
-  return { value, min: -span, max: span };
-}
-
-// ---------------------------------------------------------------------------------------
-// Funktion plotten (mit Schiebereglern)
-// ---------------------------------------------------------------------------------------
-
-const TEMPLATES: [string, string][] = [
-  ['Gerade', 'm*t + b'],
-  ['Weg-Zeit', 'x0 + v0*t + 0,5*a*t^2'],
-  ['Sinus', 'A*sin(2*pi*f*t + p)'],
-  ['Abklingen', 'A*exp(-t/T)'],
-];
-
-function paramsOf(text: string, old: Curve['params']): Curve['params'] | null {
-  const p = parseExpression(text);
-  if (!p.ok) return null;
-  const out: Curve['params'] = {};
-  for (const v of p.variables) {
-    if (v === 'x' || v === 't') continue;
-    out[v] = old[v] ?? { value: 1, min: -10, max: 10 };
-  }
-  return out;
-}
-
-function PlotTab(props: { chart: ChartState }) {
-  const c = props.chart;
-  const set = (id: number, patch: Partial<Curve>): void =>
-    patchChart(c.id, { curves: c.curves.map((q) => (q.id === id ? { ...q, ...patch } : q)) });
-  const add = (text: string): void => {
-    const params = paramsOf(text, {}) ?? {};
-    const curve: Curve = { id: Date.now(), text, params, color: CURVE_COLORS[c.curves.length % CURVE_COLORS.length], visible: true };
-    patchChart(c.id, { curves: [...c.curves, curve] });
-  };
-
-  return (
-    <div className="tab-grid">
-      <div className="axis-editor wide">
-        <div className="axis-title">
-          <b>Eigene Funktion in das Diagramm zeichnen</b>
-        </div>
-        <p className="hint">Schreibe eine Formel, zum Beispiel <code>0,5*a*t^2</code>. Für jede unbekannte Größe (a, b, …) bekommst du einen Schieberegler.</p>
-        <div className="chips">
-          {TEMPLATES.map(([label, text]) => (
-            <button key={label} type="button" className="chip" onClick={() => add(text)}>
-              + {label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="chip"
-            onClick={() =>
-              openKeypad({
-                title: 'Formel eingeben',
-                initial: '',
-                mode: 'formula',
-                vars: ['t', 'a', 'b', 'c'],
-                hint: 'Dezimalkomma, Potenz mit ^, Mal-Zeichen darf fehlen (2t)',
-                onCommit: (t) => add(t),
-              })
-            }
-          >
-            + Eigene Formel
-          </button>
-        </div>
-      </div>
-      {c.curves.map((cv) => (
-        <div key={cv.id} className="axis-editor wide curve">
-          <div className="curve-head">
-            <span className="dot" style={{ background: cv.color }} />
-            <button
-              type="button"
-              className="formula-btn"
-              onClick={() =>
-                openKeypad({
-                  title: 'Formel ändern',
-                  initial: cv.text,
-                  mode: 'formula',
-                  vars: ['t', ...Object.keys(cv.params)],
-                  onCommit: (t) => {
-                    const np = paramsOf(t, cv.params);
-                    if (np) set(cv.id, { text: t, params: np });
-                  },
-                })
-              }
-            >
-              y = {cv.text}
-            </button>
-            <button type="button" className="icon-btn small" aria-label="Ein- oder ausblenden" onClick={() => set(cv.id, { visible: !cv.visible })}>
-              <Icon name="eye" size={20} />
-            </button>
-            <button type="button" className="icon-btn small" aria-label="Löschen" onClick={() => patchChart(c.id, { curves: c.curves.filter((q) => q.id !== cv.id) })}>
-              <Icon name="trash" size={20} />
-            </button>
-          </div>
-          {!parseExpression(cv.text).ok && <div className="warn-box">{(parseExpression(cv.text) as { error: string }).error}</div>}
-          {Object.entries(cv.params).map(([name, p]) => (
-            <div key={name} className="slider-row">
-              <b>{name}</b>
-              <input
-                type="range"
-                min={p.min}
-                max={p.max}
-                step={(p.max - p.min) / 500}
-                value={p.value}
-                aria-label={`Parameter ${name}`}
-                onInput={(e) => set(cv.id, { params: { ...cv.params, [name]: { ...p, value: Number((e.currentTarget as HTMLInputElement).value) } } })}
-              />
-              <NumField
-                label=""
-                value={numText(p.value, 4)}
-                onCommit={(t) => {
-                  const v = parseNumber(t);
-                  if (!Number.isFinite(v)) return;
-                  const span = Math.max(Math.abs(p.max), Math.abs(p.min), Math.abs(v) * 1.5);
-                  set(cv.id, { params: { ...cv.params, [name]: { value: v, min: -span, max: span } } });
-                }}
-              />
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------------------
-// Werte
-// ---------------------------------------------------------------------------------------
-
-function ValuesTab(props: { chart: ChartState; series: DataSeries[] }) {
-  const { chart, series } = props;
-  const s = series.find((q) => q.trackId === project.activeTrackId.value) ?? series[0];
-  const wrap = useRef<HTMLDivElement>(null);
-  const frame = project.frame.value;
-  const cols = tableCols.value.filter((id) => s?.columns[id]);
-  const cx = s?.columns[chart.x];
-  const cy = s?.columns[chart.y];
-
-  useEffect(() => {
-    const row = wrap.current?.querySelector('tr.cur') as HTMLElement | null;
-    if (row && wrap.current) {
-      const r = row.offsetTop;
-      if (r < wrap.current.scrollTop || r > wrap.current.scrollTop + wrap.current.clientHeight - 40) wrap.current.scrollTop = r - 60;
-    }
-  }, [frame]);
-
-  if (!s) return null;
-  const range = chart.range ? { x0: Math.min(chart.range.x0, chart.range.x1), x1: Math.max(chart.range.x0, chart.range.x1) } : null;
-  let stats = null as ReturnType<typeof summarize> | null;
-  let area = NaN;
-  if (cx && cy) {
-    const idx: number[] = [];
-    for (let i = 0; i < cx.values.length; i++) if (!range || (cx.values[i] >= range.x0 && cx.values[i] <= range.x1)) idx.push(i);
-    stats = summarize(Float64Array.from(idx.map((i) => cy.values[i])));
-    area = areaUnder(cx.values, cy.values, range ? range.x0 : -Infinity, range ? range.x1 : Infinity);
-  }
-
-  return (
-    <div className="tab-grid">
-      <div className="axis-editor wide">
-        <div className="axis-title">
-          <b>Kennwerte von {cy?.label} {range ? 'im markierten Bereich' : '(alle Punkte)'}</b>
-        </div>
-        {stats && stats.n > 0 && cy && cx && (
-          <div className="stats">
-            <div><span>Mittelwert</span><b>{numText(stats.mean)} {cy.unit}</b></div>
-            <div><span>Kleinster</span><b>{numText(stats.min)} {cy.unit}</b></div>
-            <div><span>Größter</span><b>{numText(stats.max)} {cy.unit}</b></div>
-            <div><span>Streuung</span><b>{numText(stats.sd)} {cy.unit}</b></div>
-            <div><span>Fläche unter der Kurve</span><b>{numText(area)} {cy.unit}·{cx.unit}</b></div>
-          </div>
-        )}
-        <div className="hint">Bereich wählen: im Diagramm auf „Bereich“ tippen und mit dem Finger aufziehen.</div>
-      </div>
-      <div className="axis-editor wide">
-        <div className="chips">
-          {Object.keys(s.columns).map((id) => (
-            <button
-              key={id}
-              type="button"
-              className={`chip${tableCols.value.includes(id) ? ' on' : ''}`}
-              onClick={() => (tableCols.value = tableCols.value.includes(id) ? tableCols.value.filter((q) => q !== id) : [...tableCols.value, id])}
-            >
-              {s.columns[id].label}
-            </button>
-          ))}
-        </div>
-        <div className="table-wrap" ref={wrap}>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Bild</th>
-                {cols.map((id) => (
-                  <th key={id}>
-                    {s.columns[id].label}
-                    <small>{s.columns[id].unit}</small>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {Array.from(s.frames).slice(0, 800).map((f, i) => (
-                <tr key={f} className={`${f === frame ? 'cur' : ''}${s.unsure[i] ? ' unsure' : ''}`} onClick={() => project.setFrame(f)}>
-                  <td>{f + 1}</td>
-                  {cols.map((id) => (
-                    <td key={id}>{numText(s.columns[id].values[i], 4)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------------------
-// Mehr: Glättung, Anzeige, Export
-// ---------------------------------------------------------------------------------------
-
-function MoreTab(props: { chart: ChartState; series: DataSeries[] }) {
-  const meta = project.meta.value!;
-  const sm = project.smoothingSec.value;
-  const dt = meta.durationSec / Math.max(1, meta.frameCount - 1) / project.timeBase.value.timeScale;
-  const n = Math.max(3, Math.round(sm / dt));
-  const maxSm = Math.min(1, dt * 41);
-
-  return (
-    <div className="tab-grid">
-      <div className="axis-editor wide">
-        <div className="axis-title">
-          <b>Glättung für Geschwindigkeit und Beschleunigung</b>
-        </div>
-        <div className="slider-row">
-          <input
-            type="range"
-            min={dt * 3}
-            max={maxSm}
-            step={dt}
-            value={sm}
-            aria-label="Glättung"
-            onInput={(e) => (project.smoothingSec.value = Number((e.currentTarget as HTMLInputElement).value))}
-          />
-          <b>{Math.round(sm * 1000)} ms</b>
-        </div>
-        <p className="hint">
-          Es werden etwa {n} Messpunkte zusammen angeschaut. Mehr Glättung = ruhigere Kurven, aber schnelle Änderungen werden weicher. Geschwindigkeit und Beschleunigung sind sehr empfindlich gegen kleine Messfehler.
-        </p>
-        <label className="check-row">
-          <input type="checkbox" checked={project.onlyConfident.value} onChange={(e) => (project.onlyConfident.value = (e.currentTarget as HTMLInputElement).checked)} />
-          <span>Unsichere (rote) Punkte weglassen</span>
-        </label>
-      </div>
-      <div className="axis-editor">
-        <div className="axis-title">
-          <b>Im Video zeigen</b>
-        </div>
-        <label className="check-row">
-          <input type="checkbox" checked={project.strobe.value} onChange={(e) => (project.strobe.value = (e.currentTarget as HTMLInputElement).checked)} />
-          <span>Spur (Stroboskop)</span>
-        </label>
-        <label className="check-row">
-          <input type="checkbox" checked={project.vectors.value} onChange={(e) => (project.vectors.value = (e.currentTarget as HTMLInputElement).checked)} />
-          <span>Geschwindigkeits-Pfeil</span>
-        </label>
-      </div>
-      <div className="axis-editor">
-        <div className="axis-title">
-          <b>Weitergeben</b>
-        </div>
-        <button
-          type="button"
-          className="btn btn-block"
-          onClick={() => {
-            const ids = ['t', 'x', 'y', 's', 'vx', 'vy', 'v', 'ax', 'ay', 'a', 'ekin', 'epot', 'eges', 'px', 'py', 'p'];
-            download(`${meta.name.replace(/\.[^.]+$/, '')}-messwerte.csv`, new Blob([toCsv(props.series, ids)], { type: 'text/csv;charset=utf-8' }));
-          }}
-        >
-          <Icon name="download" /> Tabelle als CSV (Excel)
-        </button>
-        <button
-          type="button"
-          className="btn btn-block"
-          onClick={() => {
-            const cv = chartCanvases.get(props.chart.id);
-            cv?.toBlob((b) => b && download('diagramm.png', b), 'image/png');
-          }}
-        >
-          <Icon name="download" /> Diagramm als Bild
-        </button>
-      </div>
-    </div>
-  );
-}
-
-void extent;
-void fmt;

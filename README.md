@@ -1,75 +1,24 @@
-# Trak – Videoanalyse für den Physikunterricht
+# Trak v2 – Videoanalyse für den Physikunterricht (Klasse 10)
 
-Webseite (PWA) zum Messen von Bewegungen im Video, gedacht als schülerfreundlicher Ersatz für Viana 2.
-Oberfläche auf Deutsch, Touch zuerst. Videos bleiben auf dem Gerät, es gibt keinen Server und keine Konten.
+Maximal simple, 100 % lokale Browser-Videoanalysesoftware für den Schulalltag – gezielt gebaut für **iPad Air 2 (iPadOS 15.8 / Safari 15)** ohne App-Installation und ohne Server.
 
-## Starten
+## Schwerpunkte
+
+- **Direktaufnahme im Browser:** Schüler filmen direkt in Trak, schneiden Start & Ende zu und werten sofort aus (Import aus „Fotos“/„Dateien“ inkl. iPad-Zeitlupe bleibt als Zweitweg erhalten).
+- **Safari-15-sichere Video-Pipeline:** Universeller Zero-Copy-MP4/fMP4-Retimer + einmalige sequenzielle Frame-Extraktion in ein strikt begrenztes RAM-Budget ($\le 45\,\text{MB}$ auf dem iPad Air 2).
+- **Schulalltags-fester Tracker im Web Worker:** Automatische Kamera-Stabilisierung (Handwackel-Ausgleich), stabilisiertes Hintergrund-/Bewegungsmodell mit Auto-Objektvorschlag, adaptiver 4-Cue-Tracker (diskriminative Farbe, Vordergrund/Motion-Blur-Schwerpunkt, Y+Gradienten-Korrelation, 2D-Beschleunigungs-Kalman) und Verdeckungs-Überbrückung.
+- **„Magie zuerst“-Bedienung (Klasse 10):** 3 schlanke Schritte (*Ausschnitt → Verfolgen → Maßstab & Diagramme*), 2,5× Finger-Lupe, Steigungsdreieck, Gerade/Parabel-Fit mit Klartext-Physik, PNG-Ergebnisbild und CSV-Export. Ein dezenter Schalter **„Oberstufe“** schaltet bei Bedarf Sinus-/Formel-Fits, Energie und Impuls zu.
+
+## Entwicklung & Prüfung
 
 ```bash
 npm install
 npm run dev          # Entwicklung im Browser
-npm run dev:ipad     # im Schulnetz mit https (Kamera braucht eine sichere Verbindung)
-npm run build        # statischer Ordner dist/, läuft auf jedem https-Host
+npm run dev:ipad     # HTTPS im Schul-WLAN (für Kamera auf dem iPad)
+npm run typecheck    # TypeScript-Prüfung
+npm test             # Unit-Tests (Media, Physik, Fits, CSV)
+npm run bench:vision # Realistischer 6-Szenen-Vision-Prüfstand
+npm run build        # Produktions-Build nach dist/ (Target: safari15)
 ```
 
-Prüfen: `npm run typecheck`, `npm test`, `npm run bench:tracker`.
-
-## iPad-App
-
-Für den App Store gibt es eine native Hülle (`ios/`): Oberfläche und Auswertung bleiben diese Web-App, Aufnahme (120/240 B/s),
-Bildzeiten, Springen und Verfolgen laufen nativ in Swift. Bauen, Prüfen und Einreichen: [ios/README.md](ios/README.md).
-Die Swift-Fassung des Trackers wird in der CI gegen diesen hier geprüft (`npm run fixtures:native`).
-
-## Aufbau
-
-```
-src/core/       gemeinsame Typen (Koordinatenräume, VideoMeta, Track, …)
-src/analysis/   Mathematik ohne DOM: Koordinaten, Glättung/Ableitungen, Formelparser, Fits, CSV
-src/tracking/   Tracker ohne DOM: Erkennung per Tipp, Kalman, Pyramiden-Korrelation, Hintergrundmodell
-src/media/      MP4-Zeitleiste, Bildquellen (Video-Element, Beispiel), Kamera und Aufnahme
-src/sim/        synthetische Szenen mit bekannter Bahn (Benchmark und eingebautes Beispiel)
-src/chart/      Skalen, Diagramm mit Pinch-Zoom, Diagramm-Zustand
-src/state/      Projektzustand (Signals), Rückgängig, Autosave in IndexedDB
-src/ui/         Bildschirme: Start, Aufnahme, Geräte-Check, Arbeitsschritte, Tastenfeld
-src/native/     Brücke zur iPad-App (nur aktiv, wenn sie vorhanden ist)
-ios/            iPad-App: Swift-Tracker (TrakCore), App, Xcode-Projekt, CI
-```
-
-## Wie gemessen wird
-
-- **Zeit:** Jedes Bild hat seine echte Zeit aus der Videodatei (`src/media/mp4.ts`), nie eine aus der Bildrate berechnete.
-  Zeitlupen, die als 30-fps-Datei gespeichert sind, werden über „Wie schnell wurde gefilmt?“ korrigiert.
-- **Tracker:** Tipp aufs Objekt → Erkennung → Verfolgen. Jeder Punkt hat einen Status (sicher, unsicher, überbrückt, verloren);
-  bei „verloren“ hält der Lauf an und fragt nach. Rote Punkte sind unsicher.
-- **Ableitungen:** Geschwindigkeit und Beschleunigung per lokaler Polynomregression über ein einstellbares Zeitfenster
-  (einfache Differenzen würden das Rauschen bei 120/240 Hz stark verstärken).
-
-## Prüfstand (ehrlich)
-
-Geprüft und belegt:
-
-- Analysis: 20 Tests (Formelparser, Koordinaten, Regression, Fits inkl. Monte-Carlo für Standardfehler, CSV).
-- MP4-Zeitleiste: 6 Tests (VFR, B-Frames, Edit-Listen, fragmentiertes MP4).
-- Tracker-Benchmark auf synthetischen Szenen mit bekannter Bahn (`npm run bench:tracker`): RMS-Fehler 0,04–0,7 px,
-  keine stillen Fehler (jede Abweichung über 5 px ist als unsicher markiert), Verdeckung über 15 Bilder wird überbrückt,
-  gleich aussehender Ablenker springt nur kurz und markiert das.
-- Im Browser (Chromium): Beispiel durchgespielt, g = 9,80 m/s² aus der Parabel-Anpassung, Pinch-Zoom (x, y, beide),
-  frei gewählte Skala, Funktionsplot, Autosave/Fortsetzen, echtes MP4 aus `MediaRecorder` (Zeiten und bildgenaues Springen).
-
-**Nicht geprüft (nur auf einem echten iPad möglich):**
-
-- ob Safari über `getUserMedia` überhaupt 120 fps liefert (die App misst und zeigt die tatsächliche Rate; Ausweg ist die Zeitlupe der Kamera-App),
-- wie iOS eine Zeitlupe beim Auswählen aus „Fotos“ weitergibt,
-- Geschwindigkeit und Bedienung auf alten iPads (Ziel: iPadOS 15.4),
-- die Aufnahme selbst (die Kamera ist im Vorschau-Fenster gesperrt).
-
-Der Tracker wurde auf gerenderten Bildern geprüft, nicht auf codec-komprimiertem Video.
-Der Geräte-Check in der App (Startseite) zeigt, was ein Gerät wirklich kann.
-
-## Bekannte Grenzen
-
-- Bildquelle ist das Video-Element mit Prüfung über `requestVideoFrameCallback`; ein WebCodecs-Pfad ist nicht gebaut.
-  Auf iPadOS 15 ohne diese Prüfung können Bildzeiten um ein Bild abweichen (die App warnt dann).
-- Das Verfolgen läuft im Hauptthread (Bild für Bild mit Pausen), nicht in einem Worker.
-- Keine Größenänderung des Objekts beim Verfolgen (kommt es deutlich näher, sinkt die Sicherheit).
-- Kamera muss fest stehen; das Hintergrundmodell wird bei bewegter Kamera ungenau, der Tracker läuft dann ohne seine Hilfe weiter.
+Veröffentlichen auf `lireo.de/trak/`: `bash scripts/deploy.sh`

@@ -1,4 +1,8 @@
 import { defineConfig } from 'vitest/config';
+
 export default defineConfig({
-  test: { include: ['tests/**/*.test.ts'], exclude: ['tests/bench/**', 'tests/native/**'], environment: 'node' },
+  test: {
+    include: ['tests/**/*.test.ts'],
+    exclude: ['tests/vision/*.bench.test.ts'],
+  },
 });

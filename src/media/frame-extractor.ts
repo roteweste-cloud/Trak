@@ -116,10 +116,11 @@ async function measureTimelineByPlayback(v: HTMLVideoElement): Promise<Float64Ar
     /* ok */
   }
   const times: number[] = [];
-  v.playbackRate = 1;
+  // Bei <= 10 s halbes Tempo fahren, damit auch 60-B/s-WebM auf 60-Hz-Displays kein Bild verliert
+  v.playbackRate = dur <= 10 ? 0.5 : 1;
   return new Promise<Float64Array>((resolve) => {
     let done = false;
-    const guard = setTimeout(() => finish(), Math.max(5000, dur * 3000));
+    const guard = setTimeout(() => finish(), Math.max(6000, dur * 4500));
     const finish = () => {
       if (done) return;
       done = true;

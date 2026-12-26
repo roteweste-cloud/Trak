@@ -32,7 +32,9 @@ export type IconName =
   | 'rotate'
   | 'gradCap'
   | 'stop'
-  | 'refresh';
+  | 'refresh'
+  | 'switchCam'
+  | 'zap';
 
 export function Icon(props: { name: IconName; size?: number }) {
   const s = props.size ?? 22;
@@ -287,6 +289,20 @@ export function Icon(props: { name: IconName; size?: number }) {
         <svg {...p}>
           <polyline points="23 4 23 10 17 10" />
           <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+        </svg>
+      );
+    case 'switchCam':
+      return (
+        <svg {...p}>
+          <path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" />
+          <path d="M9.5 13a2.5 2.5 0 0 1 4.4-1.6L15 12.5" />
+          <path d="M14.5 14a2.5 2.5 0 0 1-4.4 1.6L9 14.5" />
+        </svg>
+      );
+    case 'zap':
+      return (
+        <svg {...p}>
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
         </svg>
       );
   }

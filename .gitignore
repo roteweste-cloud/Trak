@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.local
 scripts/zugang.txt
+
+tests/simulator/TrakSim.xcodeproj/

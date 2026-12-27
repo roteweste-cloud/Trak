@@ -1,0 +1,8 @@
+name: TrakSim
+options: { bundleIdPrefix: de.lireo.traksim, deploymentTarget: { iOS: '15.0' } }
+settings: { TARGETED_DEVICE_FAMILY: '2', GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: '5.0' }
+targets:
+  Opener: { type: application, platform: iOS, sources: [Opener.swift] }
+  Tests: { type: bundle.ui-testing, platform: iOS, sources: [Tests.swift], dependencies: [{ target: Opener }] }
+schemes:
+  TrakSim: { build: { targets: { Opener: all, Tests: [test] } }, test: { targets: [Tests] } }

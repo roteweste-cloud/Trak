@@ -179,8 +179,31 @@ export function rateTrack(t: Track, layers: Blob[][], times: ArrayLike<number>, 
     treu: need(bump(t.quality, 0.35, 0.85), 0.1),
     rand: need(1 - bump(nearEdge, 0.1, 0.7), 0.25),
     eigen: ownWay(at, xs, ys, layers.map(bigOnes), h),
+    heil: need(Math.min(...[at, [...at].reverse()].map((a) => wholeEnd(a, t, times, w, h))), 0.55),
   };
   return { rating: product(parts), parts };
+}
+
+/**
+ * Endet die Bahn mitten im Bild in voller Fahrt, obwohl das Video weitergeht? Dann fehlt wahrscheinlich ein Stück.
+ * `at` beginnt mit dem Ende, um das es geht. Ergebnis 1 = in Ordnung, 0 = abgerissen.
+ */
+function wholeEnd(at: number[], t: Track, times: ArrayLike<number>, w: number, h: number): number {
+  const n = t.points.length;
+  const last = at[0]!;
+  const rest = at.length > 1 && at[1]! < last ? times[n - 1]! - times[last]! : times[last]! - times[0]!;
+  const speed = (k: number): number => {
+    const p = t.points[at[k]!]!;
+    const q = t.points[at[Math.min(at.length - 1, k + 3)]!]!;
+    return Math.hypot(p.x - q.x, p.y - q.y) / Math.max(1e-6, Math.abs(times[at[k]!]! - times[at[Math.min(at.length - 1, k + 3)]!]!));
+  };
+  const v = speed(0);
+  const top = quantile(at.slice(0, -3).map((_, k) => speed(k)), 0.9);
+  if (rest < 0.12 || v < 0.15 * h) return 1;
+  const p = t.points[last]!;
+  const margin = Math.max(t.rx, t.ry) + 0.06 * v;
+  if (p.x < margin || p.y < margin || p.x > w - margin || p.y > h - margin) return 1;
+  return 1 - bump(v / top, 0.35, 0.6);
 }
 
 const bigOnes = (l: Blob[]): Host[] => {

@@ -65,13 +65,17 @@ export function solvePath(layers: readonly Spot[][], times: ArrayLike<number>, o
   const table: Hyp[][][] = [];
   let best: Hyp | null = null;
   const s2 = o.noise * o.noise;
+  const good = layers.map((l) => l.some((s) => s.worth > 0.4));
   for (let k = 0; k < n; k++) {
     const row: Hyp[][] = [];
     for (const [m, spot] of layers[k]!.entries()) {
       const hyps: Hyp[] = [{ score: spot.worth - o.start, layer: k, node: m, prev: null, vx: 0, vy: 0, dt: 0 }];
+      let passed = 0;
       for (let q = k - 1; q >= 0; q--) {
         const d = times[k]! - times[q]!;
-        if (d > o.gap) break;
+        // Über viele Bilder mit guten Kandidaten hinweg zu springen lohnt sich nie
+        if (d > o.gap || passed > 20) break;
+        if (good[q]) passed++;
         // Lücke: Bilder, in denen das Objekt nicht zu sehen war
         const hole = Math.max(0, times[k - 1]! - times[q]!) * o.gapCost;
         for (const [p, from] of layers[q]!.entries()) {

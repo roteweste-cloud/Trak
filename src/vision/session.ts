@@ -145,8 +145,14 @@ export class VisionSession {
   }
 
   refine(c: Candidate, taps: readonly Known[] = [], others: readonly Track[] = []): Track | null {
-    const points = c.rough.points.flatMap((p, k) => (p ? [{ i: this.searched[k]!, x: p.x, y: p.y }] : []));
-    return follow(this.looks, this.noise, { points, rx: c.rough.rx, ry: c.rough.ry }, taps, placesOf(others));
+    const points = c.rough.points.flatMap((p, k) => (p ? [{ i: this.searched[k]!, x: p.x, y: p.y, q: p.q }] : []));
+    // Andere Vorschläge können dasselbe Objekt vor oder nach einer Verdeckung zeigen
+    const have = new Set(points.map((p) => p.i));
+    const hints: Known[] = this.candidates
+      .flatMap((o) => (o === c ? [] : o.rough.points.flatMap((p, k): Known[] => (p ? [{ i: this.searched[k]!, x: p.x, y: p.y, q: p.q }] : []))))
+      .concat(c.proposal.path.flatMap((b, k) => (b ? [{ i: this.searched[k]!, x: b.x, y: b.y }] : [])))
+      .filter((p) => !have.has(p.i));
+    return follow(this.looks, this.noise, { points, rx: c.rough.rx, ry: c.rough.ry, hints, template: c.rough.template }, taps, placesOf(others));
   }
 
   /**

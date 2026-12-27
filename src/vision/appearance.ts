@@ -32,6 +32,7 @@ export function learn(
   rx: number,
   ry: number,
   noise: number,
+  shape: Template | null = null,
 ): { template: Template; dx: number; dy: number } | null {
   const w = 2 * Math.ceil(rx) + 1;
   const h = 2 * Math.ceil(ry) + 1;
@@ -84,6 +85,7 @@ export function learn(
       t.a[o] = Math.max(0, Math.min(1, (s / c - lo) / (hi - lo)));
       if (t.a[o]! > 0.25) mask[o] = 1;
     }
+  if (shape) limitTo(mask, w, h, shape, 2);
   keepMainPart(mask, w, h);
   let sa = 0;
   let sx = 0;
@@ -251,6 +253,27 @@ function removeShadow(shots: { im: Patch; back: Patch; diff: Float32Array }[], d
   if (solid >= 12 && gone > 0.35 * solid) for (const o of drop) d[o] = 0;
 }
 
+/** Löscht alles, was mehr als `grow` Bildpunkte außerhalb der bekannten Form liegt. */
+function limitTo(mask: Uint8Array, w: number, h: number, shape: Template, grow: number): void {
+  const ox = (shape.w - w) / 2;
+  const oy = (shape.h - h) / 2;
+  for (let j = 0, o = 0; j < h; j++)
+    for (let i = 0; i < w; i++, o++) {
+      if (!mask[o]) continue;
+      let near = false;
+      for (let q = -grow; q <= grow && !near; q++)
+        for (let p = -grow; p <= grow; p++) {
+          const x = Math.round(i + ox) + p;
+          const y = Math.round(j + oy) + q;
+          if (x >= 0 && y >= 0 && x < shape.w && y < shape.h && shape.a[y * shape.w + x]! > 0.3) {
+            near = true;
+            break;
+          }
+        }
+      if (!near) mask[o] = 0;
+    }
+}
+
 /** Behält die zusammenhängende Fläche mit den meisten Punkten nahe der Mitte. */
 function keepMainPart(mask: Uint8Array, w: number, h: number): void {
   let best: number[] = [];
@@ -329,6 +352,44 @@ export function smear(t: Template, vx: number, vy: number): Template {
   return out;
 }
 
+interface Ring {
+  out: Int32Array;
+  like: Int32Array;
+}
+const ringX = (p: number): number => (p & 1023) - 8;
+const ringY = (p: number): number => (p >> 10) - 8;
+const rings = new WeakMap<Template, Ring>();
+
+/** Rund 24 Punkte im Abstand von etwa 3 Bildpunkten um das Objekt */
+function ringOf(t: Template): Ring {
+  const old = rings.get(t);
+  if (old) return old;
+  const { w, h, a } = t;
+  const solid = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < w && y < h && a[y * w + x]! > 0.5;
+  const cx = w / 2;
+  const cy = h / 2;
+  const out: number[] = [];
+  const like: number[] = [];
+  for (let k = 0; k < 24; k++) {
+    const dx = Math.cos((k * Math.PI) / 12);
+    const dy = Math.sin((k * Math.PI) / 12);
+    // Von außen nach innen bis zum Objekt gehen
+    for (let r = Math.hypot(cx, cy); r > 0; r -= 0.5) {
+      if (!solid(Math.floor(cx + r * dx), Math.floor(cy + r * dy))) continue;
+      const x = Math.floor(cx + (r + 3.5) * dx);
+      const y = Math.floor(cy + (r + 3.5) * dy);
+      out.push(((y + 8) << 10) | (x + 8));
+      const s = Math.max(0, r - 1.5);
+      const q = Math.floor(cy + s * dy) * w + Math.floor(cx + s * dx);
+      like.push(a[q]! > 0.5 ? q : Math.floor(cy + r * dy) * w + Math.floor(cx + r * dx));
+      break;
+    }
+  }
+  const ring = { out: Int32Array.from(out), like: Int32Array.from(like) };
+  rings.set(t, ring);
+  return ring;
+}
+
 /** Vergleicht ein Bild mit der Vorlage rund um eine vermutete Stelle. */
 export class Matcher {
   private im = newPatch(1, 1);
@@ -338,12 +399,18 @@ export class Matcher {
   private t: Template | null = null;
   private pts = new Int32Array(0);
   private count = 0;
+  /** Punkte knapp außerhalb des Objekts und die Vorlagenpunkte, deren Farbe dort nicht vorkommen sollte */
+  private ring: Ring = { out: new Int32Array(0), like: new Int32Array(0) };
   private lastSeen = 0;
   /** Bildpunkte der Vorlage mit Deckkraft */
   private solid = 0;
   private readonly cap: number;
 
+  private readonly faint: number;
+
   constructor(noise: number) {
+    // Wo sich das Objekt kaum vom Hintergrund abhebt, darf Zufall nicht als Treffer zählen
+    this.faint = 1.5 * noise * noise;
     this.cap = Math.max(18, 5 * noise) ** 2;
   }
 
@@ -365,6 +432,7 @@ export class Matcher {
     for (let o = 0; o < t.a.length; o++) if (t.a[o]! > 0.04) n++;
     this.solid = n;
     const skip = Math.max(1, Math.round(Math.sqrt(n / 260)));
+    this.ring = ringOf(t);
     if (this.pts.length < n) this.pts = new Int32Array(n);
     this.count = 0;
     for (let j = 0; j < t.h; j += skip)
@@ -382,6 +450,7 @@ export class Matcher {
     let full = 0;
     let vis = 0;
     let all = 0;
+    let n = 0;
     for (let k = 0; k < count; k += skip) {
       const p = pts[k]!;
       const tj = (p / tw) | 0;
@@ -390,6 +459,7 @@ export class Matcher {
       const a = ta[p]!;
       all += a;
       if (v !== v) continue; // außerhalb des Bildes
+      n++;
       const y0 = by[o]!;
       const b0 = bb[o]!;
       const r0 = br[o]!;
@@ -418,7 +488,41 @@ export class Matcher {
       if (eM < 0.3 * c + 0.12 * cap) vis += a;
     }
     this.lastSeen = all > 0 ? vis / all : 0;
-    return full > 0 ? (eb - em) / full : -1;
+    if (n === 0) return -1;
+    const q = (eb - em) / (full + n * this.faint);
+    return q > 0.2 ? q - 0.45 * this.spill(i, j) : q;
+  }
+
+  /**
+   * Anteil der Punkte rund um das Objekt, die genauso aussehen wie das Objekt selbst. Ist er hoch, liegt die
+   * Stelle nur irgendwo in einer größeren gleichfarbigen Fläche (Hand, Pullover).
+   */
+  private spill(i: number, j: number): number {
+    const { im, bg, ring } = this;
+    const t = this.t!;
+    let same = 0;
+    let n = 0;
+    for (let k = 0; k < ring.out.length; k++) {
+      const p = ring.out[k]!;
+      const x = i + ringX(p);
+      const y = j + ringY(p);
+      if (x < 0 || y < 0 || x >= im.w || y >= im.h) continue;
+      const o = y * im.w + x;
+      const v = im.y[o]!;
+      if (v !== v) continue;
+      const q = ring.like[k]!;
+      const a = t.a[q]!;
+      const ty = t.y[q]! / a;
+      const tb = t.b[q]! / a;
+      const tr = t.r[q]! / a;
+      const toObject = (v - ty) ** 2 + CHROMA * ((im.b[o]! - tb) ** 2 + (im.r[o]! - tr) ** 2);
+      const toBack = (v - bg.y[o]!) ** 2 + CHROMA * ((im.b[o]! - bg.b[o]!) ** 2 + (im.r[o]! - bg.r[o]!) ** 2);
+      const apart = (ty - bg.y[o]!) ** 2 + CHROMA * ((tb - bg.b[o]!) ** 2 + (tr - bg.r[o]!) ** 2);
+      n++;
+      if (apart > this.cap && toObject < 0.15 * apart && toBack > 0.4 * apart) same++;
+    }
+    // Einzelne Punkte ähnlicher Farbe (Schatten, Rand) sind normal
+    return n > 0 ? Math.max(0, same / n - 0.2) * 1.25 : 0;
   }
 
   /** Beste Stellen im Umkreis, höchstens `max`, voneinander getrennt */
@@ -517,6 +621,7 @@ export class Matcher {
     let base = 0;
     let vis = 0;
     let all = 0;
+    let n = 0;
     for (let it = 0; it < 8; it++) {
       const ix = Math.floor(x);
       const iy = Math.floor(y);
@@ -527,7 +632,7 @@ export class Matcher {
       let xy = 0;
       let gx = 0;
       let gy = 0;
-      err = full = base = vis = all = 0;
+      err = full = base = vis = all = n = 0;
       const c0 = (1 - ax) * (1 - ay);
       const c1 = ax * (1 - ay);
       const c2 = (1 - ax) * ay;
@@ -597,6 +702,7 @@ export class Matcher {
           err += Math.min(eM, top);
           base += Math.min(eB, top);
           full += cM;
+          n++;
           all += a;
           if (eM < 0.3 * cM + 0.12 * cap) vis += a;
         }
@@ -611,10 +717,11 @@ export class Matcher {
       if (step < 0.015) break;
     }
     if (Math.hypot(x - sx, y - sy) > 2.5) return m; // davongelaufen
+    const spill = 0.45 * this.spill(Math.round(x), Math.round(y));
     return {
       x: this.x0 + x + W / 2,
       y: this.y0 + y + H / 2,
-      q: full > 0 ? (base - err) / full : -1,
+      q: n > 0 ? (base - err) / (full + n * this.faint) - spill : -1,
       seen: all > 0 ? vis / all : 0,
     };
   }

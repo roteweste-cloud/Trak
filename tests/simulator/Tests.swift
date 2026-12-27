@@ -6,7 +6,12 @@ final class Tests: XCTestCase {
   let out = "/tmp/trak-sim/"
   var web: XCUIElement { safari.webViews.firstMatch }
 
-  override func setUp() { continueAfterFailure = true }
+  override func setUp() { continueAfterFailure = true; XCUIDevice.shared.orientation = .landscapeLeft }
+
+  /** Umschaltknöpfe meldet Safari nicht als „button“, deshalb zählt nur der Name */
+  func named(_ n: String) -> XCUIElement {
+    web.descendants(matching: .any).matching(NSPredicate(format: "label == %@", n)).firstMatch
+  }
 
   func log(_ s: String) {
     let line = "[\(name)] \(s)\n"
@@ -16,22 +21,22 @@ final class Tests: XCTestCase {
   }
   func shot(_ n: String) { try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out + n + ".png")) }
   func texts() -> String { web.staticTexts.allElementsBoundByIndex.prefix(80).map { $0.label }.joined(separator: " | ") }
-  func open(_ path: String) {
+  func open(_ path: String, port: Int = 4391) {
     safari.terminate()
     let app = XCUIApplication()
-    app.launchEnvironment["ADRESSE"] = "http://localhost:4391/" + path
+    app.launchEnvironment["ADRESSE"] = "http://localhost:\(port)/" + path
     app.launch()
     XCTAssert(safari.wait(for: .runningForeground, timeout: 30))
     sleep(3)
   }
   @discardableResult func button(_ n: String, wait: Double = 10) -> Bool {
-    let b = web.buttons[n].firstMatch
+    let b = named(n)
     guard b.waitForExistence(timeout: wait) else { shot("fehlt-" + n); log("Knopf fehlt: \(n) · " + texts()); XCTFail("Knopf fehlt: \(n)"); return false }
     b.tap()
     return true
   }
-  /** Im Vollbild gibt es keine Adressleiste */
-  func isFull() -> Bool { web.frame.height >= safari.windows.firstMatch.frame.height - 1 }
+  /** Der Knopf oben rechts zeigt, was Trak über das Vollbild weiß */
+  func isFull() -> Bool { named("Vollbild beenden").exists }
   func seconds(_ what: String, _ limit: Double, _ e: XCUIElement) {
     let t = Date()
     let ok = e.waitForExistence(timeout: limit)
@@ -40,17 +45,23 @@ final class Tests: XCTestCase {
   }
   func at(_ x: Double, _ y: Double) -> XCUICoordinate { safari.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
 
+  /** Zeichnet Safari das Bild, das es meldet? */
+  func test0Bildnummern() {
+    open("", port: 4392)
+    seconds("Bildnummern gemessen", 420, web.staticTexts["fertig"])
+  }
+
   func test1Hauptweg() {
     open("")
-    XCTAssert(web.buttons["Beispiel"].waitForExistence(timeout: 30))
+    XCTAssert(named("Beispiel").waitForExistence(timeout: 30))
     shot("10-start"); log("Webseite \(web.frame), Fenster \(safari.windows.firstMatch.frame) · " + texts())
     button("Beispiel"); sleep(2)
     shot("11-vollbild"); log("Vollbild nach erstem Tipp: \(isFull())")
     XCTAssert(isFull(), "Vollbild")
     button("Freier Fall")
-    seconds("Maßstab bereit", 60, web.buttons["Ohne Maßstab"]); shot("12-messen")
+    seconds("Maßstab bereit", 60, named("Ohne Maßstab")); shot("12-messen")
     button("Ohne Maßstab")
-    seconds("Diagramme da", 90, web.buttons["Nächster Versuch"]); sleep(1); shot("13-diagramme")
+    seconds("Diagramme da", 90, named("Nächster Versuch")); sleep(1); shot("13-diagramme")
     button("Ausgleich"); sleep(1); shot("14-ausgleich"); log("Diagramme: " + texts())
     // Wischen durch die Zeit, erst über das Video, dann über das Diagramm
     at(0.1, 0.4).press(forDuration: 0.05, thenDragTo: at(0.35, 0.42)); sleep(1)
@@ -59,10 +70,9 @@ final class Tests: XCTestCase {
     XCTAssert(isFull(), "Vollbild nach Wischen")
     // Schnelles Tippen auf der Tastenleiste
     button("Genauer auswerten")
-    let tab = web.descendants(matching: .any).matching(NSPredicate(format: "label == 'Funktion'")).firstMatch
-    if tab.waitForExistence(timeout: 5) { tab.tap() } else { log("Reiter fehlt: " + texts()) }
+    button("Funktion")
     button("Eigene …"); sleep(1); shot("16-tasten")
-    let keys = ["t", "1", "A", "2", "B", "3", "C", "4", "+", "5", "D", "6"].map { web.buttons[$0].firstMatch }
+    let keys = ["A", "1", "B", "2", "C", "3", "D", "4", "+", "5", "exp", "6"].map { named($0) }
     let spots = keys.filter { $0.exists }.map { $0.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
     log("Tasten gefunden: \(spots.count)")
     for _ in 0..<2 { for s in spots { s.tap() } }
@@ -78,9 +88,7 @@ final class Tests: XCTestCase {
 
   func test2Neustart() {
     open("")
-    let last = web.buttons["Letzte Messung"]
-    seconds("Letzte Messung angeboten", 20, last); shot("20-neustart")
-    if last.exists { last.tap(); seconds("Messung wieder da", 60, web.buttons["Nächster Versuch"]); sleep(1); shot("21-wieder-da") }
+    seconds("Messung nach dem Neustart wieder da", 60, named("Nächster Versuch")); shot("20-neustart")
   }
 
   func test3Check() {
@@ -105,6 +113,7 @@ final class Tests: XCTestCase {
     film.tap(); sleep(2); shot("42-gewaehlt")
     let add = safari.buttons["Add"].firstMatch
     if add.waitForExistence(timeout: 5) { add.tap() }
-    sleep(25); shot("43-gelesen"); log("Aus der Mediathek: " + texts())
+    let done = web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Suchen:'")).firstMatch
+    seconds("Video aus der Mediathek ausgewertet", 150, done); shot("43-gelesen"); log("Aus der Mediathek: " + texts())
   }
 }

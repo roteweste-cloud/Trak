@@ -206,34 +206,22 @@ async function readFrames(mine: number, share: number): Promise<void> {
   const abort = (stop ??= new AbortController());
   await vision.ask({ kind: 'start' });
   const sent: Promise<unknown>[] = [];
-  const waiting = new Map<number, ImageData>();
-  let next = 0;
   const missing = new Set<number>();
-  // Der Rechenprozess braucht die Bilder der Reihe nach; Nachzügler warten im Zwischenspeicher.
-  const flush = (): void => {
-    for (; next < f.index.length; next++) {
-      const img = waiting.get(next);
-      if (!img && !missing.has(next)) return;
-      waiting.delete(next);
-      if (!img) continue;
-      const buf = img.data.buffer as ArrayBuffer;
-      sent.push(vision.ask({ kind: 'frame', w: img.width, h: img.height, index: f.index[next]!, time: f.times[next]!, rgba: buf }, [buf]));
-    }
-  };
   const lost = await reader.read({
     wanted: f.index,
     width: f.w,
     height: f.h,
     signal: abort.signal,
     onFrame: (i, img) => {
-      waiting.set(at.get(i)!, img);
-      flush();
+      // Sofort weitergeben, auch außer der Reihe: Der Rechenprozess speichert Bilder viel kleiner und sortiert sie
+      const place = at.get(i)!;
+      const buf = img.data.buffer as ArrayBuffer;
+      sent.push(vision.ask({ kind: 'frame', place, w: img.width, h: img.height, index: i, time: f.times[place]!, rgba: buf }, [buf]));
     },
     onProgress: (s) => mine === run && (app.progress.value = { text: 'Trak liest das Video', share: s * share }),
   });
   if (mine !== run) return;
   for (const i of lost) missing.add(at.get(i)!);
-  flush();
   await Promise.all(sent);
   if (missing.size) {
     // Fehlende Bilder gehören nicht zur Messung

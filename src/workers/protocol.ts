@@ -23,7 +23,7 @@ export interface Decision {
 
 export type Ask =
   | { kind: 'start' }
-  | { kind: 'frame'; w: number; h: number; index: number; time: number; rgba: ArrayBuffer }
+  | { kind: 'frame'; /** Platz in der Messung */ place: number; w: number; h: number; index: number; time: number; rgba: ArrayBuffer }
   | { kind: 'decide' }
   | { kind: 'pick'; taps: Known[]; others: PlainTrack[] }
   | { kind: 'match'; w: number; h: number; before: ArrayBuffer; now: ArrayBuffer };

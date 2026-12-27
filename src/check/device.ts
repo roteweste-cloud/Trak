@@ -77,16 +77,17 @@ export async function checkFile(file: Blob, source: Source, tell: (s: string) =>
     out.push(`Öffnen: ${sec(t0)} s`);
     t0 = performance.now();
     await vision.ask({ kind: 'start' });
-    const frames = new Map<number, ImageData>();
-    const lost = await reader.read({ wanted, width: size.w, height: size.h, onFrame: (i, img) => void frames.set(i, img) });
-    out.push(`Lesen: ${frames.size} von ${wanted.length} Bildern (${size.w}×${size.h}) in ${sec(t0)} s, verloren ${lost.length}`);
+    // Wie in der App: Jedes Bild geht gleich weiter, sonst reicht der Speicher alter iPads nicht
+    const places = new Map(Array.from(wanted, (i, k) => [i, k]));
+    const sent: Promise<unknown>[] = [];
+    const onFrame = (i: number, img: ImageData): void => {
+      const buf = img.data.buffer as ArrayBuffer;
+      sent.push(vision.ask({ kind: 'frame', place: places.get(i)!, w: img.width, h: img.height, index: i, time: rt.times[i]!, rgba: buf }, [buf]));
+    };
+    const lost = await reader.read({ wanted, width: size.w, height: size.h, onFrame });
+    out.push(`Lesen: ${sent.length} von ${wanted.length} Bildern (${size.w}×${size.h}) in ${sec(t0)} s, verloren ${lost.length}`);
     tell('Objekt wird gesucht');
     t0 = performance.now();
-    const sent: Promise<unknown>[] = [];
-    for (const [i, img] of [...frames].sort((a, b) => a[0] - b[0])) {
-      const buf = img.data.buffer as ArrayBuffer;
-      sent.push(vision.ask({ kind: 'frame', w: img.width, h: img.height, index: i, time: rt.times[i]!, rgba: buf }, [buf]));
-    }
     await Promise.all(sent);
     const d = await vision.ask({ kind: 'decide' });
     out.push(`Suchen: ${sec(t0)} s, Bahn ${d.tracks.length ? 'gefunden' : 'keine'}, sicher ${yes(d.sure)}, Kamera bewegt ${yes(d.shifts.some((s) => s))}`);

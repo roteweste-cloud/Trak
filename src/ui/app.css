@@ -180,3 +180,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
   .tk-way-icon { width: 64px; height: 64px; }
 }
 .tk-way-icon .lr-icon { width: 44px; height: 44px; }
+
+.tk-examples { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--lr-s4); width: min(820px, 100%); }
+.tk-examples button { grid-column: span 2; appearance: none; font: inherit; color: inherit; padding: 0 0 var(--lr-s3); border: 1px solid var(--lr-line); border-radius: var(--lr-r-md); background: var(--lr-surface); box-shadow: var(--lr-shadow-1); overflow: hidden; cursor: pointer; display: grid; gap: var(--lr-s2); }
+.tk-examples button:nth-child(4) { grid-column: 2 / span 2; }
+.tk-examples button:active { border-color: var(--lr-primary); background: var(--lr-primary-soft); }
+.tk-examples img { display: block; width: 100%; height: auto; }
+.tk-examples b { font-size: 18px; }
+.tk-home-hint { flex-direction: row; align-items: center; gap: var(--lr-s4); padding: var(--lr-s3) var(--lr-s4); text-align: left; max-width: 760px; }
+.tk-home-hint p { margin: 0; flex: 1; font-size: 16px; line-height: 1.35; }
+.tk-home-hint .lr-icon { color: var(--lr-primary); flex: none; }
+.tk-about { margin: 0; font-size: 14px; color: var(--lr-ink-2); }
+.tk-help a.lr-btn { text-decoration: none; }
+.tk-check { flex: 1; min-height: 0; overflow: auto; padding: var(--lr-s5); display: flex; flex-direction: column; align-items: flex-start; gap: var(--lr-s3); }
+.tk-check h1, .tk-check p { margin: 0; }
+.tk-check pre { margin: 0; width: 100%; white-space: pre-wrap; font-size: 14px; line-height: 1.45; background: var(--lr-surface); border: 1px solid var(--lr-line); border-radius: var(--lr-r-sm); padding: var(--lr-s3); user-select: text; -webkit-user-select: text; }
+.tk-check-video { width: 240px; border-radius: var(--lr-r-sm); }
+.tk-check-busy { min-height: 1.4em; font-weight: 700; color: var(--lr-primary-strong); }

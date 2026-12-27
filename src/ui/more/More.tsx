@@ -5,6 +5,7 @@ import { fmt, fmt3, parseNumber } from '../../core/format.ts';
 import { chartsAsPng } from '../../export/image.ts';
 import { csvOf, tableOf } from '../../export/csv.ts';
 import { handOut } from '../../export/share.ts';
+import { count } from '../lireo.ts';
 import { writeOut } from '../../physics/formula.ts';
 import type { Kind } from '../../physics/motion.ts';
 import {
@@ -356,7 +357,7 @@ function Data() {
         </table>
       )}
       <div class="tk-row is-wrap">
-        <button type="button" class="lr-btn" data-leaves disabled={!table} onClick={() => void handOut(new Blob([csvOf(table!)], { type: 'text/csv;charset=utf-8' }), 'trak-messwerte.csv')}>
+        <button type="button" class="lr-btn" data-leaves disabled={!table} onClick={() => (count('export'), void handOut(new Blob([csvOf(table!)], { type: 'text/csv;charset=utf-8' }), 'trak-messwerte.csv'))}>
           <Icon name="download" /> Tabelle
         </button>
         <button
@@ -365,7 +366,7 @@ function Data() {
           data-leaves
           onClick={() =>
             void chartsAsPng([...document.querySelectorAll<SVGSVGElement>('.tk-charts svg.lr-plot')])
-              .then((b) => handOut(b, 'trak-diagramme.png'))
+              .then((b) => (count('export'), handOut(b, 'trak-diagramme.png')))
               .catch(() => say('Das Bild ließ sich nicht erzeugen.'))
           }
         >

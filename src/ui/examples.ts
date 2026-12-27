@@ -1,13 +1,23 @@
-// Beispielvideo, damit man Trak ohne Aufnahme ausprobieren kann.
+// Beispielvideos, damit man Trak ohne Aufnahme ausprobieren kann (gezeichnet von scripts/make-assets.ts).
 
 import { say } from '../state/app.ts';
-import { begin } from '../state/measure.ts';
+import { begin, rememberView } from '../state/measure.ts';
 
-export async function openExample(name = 'wagen'): Promise<void> {
+export const EXAMPLES: { name: string; title: string }[] = [
+  { name: 'wagen', title: 'Schiefe Ebene' },
+  { name: 'fall', title: 'Freier Fall' },
+  { name: 'wurf', title: 'Wurf' },
+  { name: 'pendel', title: 'Pendel' },
+  { name: 'stoss', title: 'Stoß' },
+];
+
+export async function openExample(name: string): Promise<void> {
   try {
     const r = await fetch(`./beispiele/${name}.mp4`);
     if (!r.ok) throw new Error(String(r.status));
-    await begin(await r.blob(), 'beispiel');
+    const film = await r.blob();
+    rememberView();
+    await begin(film, 'beispiel');
   } catch {
     say('Das Beispiel ließ sich nicht laden. Prüfe die Internetverbindung.');
   }

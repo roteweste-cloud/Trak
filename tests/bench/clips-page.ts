@@ -4,35 +4,42 @@
 import { frameFromRgba } from '../../src/vision/frame.ts';
 import { SceneCamera } from '../scenes/draw.ts';
 import { encodeMp4 } from '../scenes/encode.ts';
-import { benchScenes, pairScenes, H, W, type Scene } from '../scenes/scenes.ts';
+import { buildScene, type Experiment, type Trouble, benchScenes, pairScenes, H, W, type Scene } from '../scenes/scenes.ts';
 
 const all = (seed: number): Scene[] => [...benchScenes(seed), ...pairScenes(seed)];
 const find = (id: string): Scene => {
-  const s = all(Number(id.slice(id.lastIndexOf('-') + 1))).find((x) => x.id === id);
-  if (!s) throw new Error(`Szene ${id} gibt es nicht`);
-  return s;
+  const [experiment, trouble, fps, seed] = id.split('-');
+  // Auch Szenen, die nicht zum Prüfstand gehören, z. B. „rampe-normal-30-1“
+  return all(Number(seed)).find((x) => x.id === id) ?? buildScene(experiment as Experiment, trouble as Trouble, Number(fps), Number(seed));
 };
 const timesOf = (s: Scene): Float64Array =>
   Float64Array.from({ length: Math.floor(s.duration * s.fps) }, (_, i) => i / s.fps);
 
-async function film(s: Scene): Promise<{ file: Uint8Array; times: Float64Array; cam: SceneCamera }> {
+/** `rest`: so viele Sekunden Ruhe davor und danach */
+async function film(s: Scene, rate?: number, rest: readonly [number, number] = [0, 0]): Promise<{ file: Uint8Array; times: Float64Array; cam: SceneCamera }> {
   const cam = new SceneCamera(s);
-  const times = timesOf(s);
+  const total = s.duration + rest[0] + rest[1];
+  const times = rest[0] + rest[1] ? Float64Array.from({ length: Math.floor(total * s.fps) }, (_, i) => i / s.fps) : timesOf(s);
+  const at = (t: number): number => Math.min(s.duration - 1e-6, Math.max(0, t - rest[0]));
   // Datenrate wie auf dem iPad: rund 14 Mbit/s bei 30, rund 24 Mbit/s bei 120 Bildern/s
-  const bitrate = s.fps > 100 ? 6e6 : 14e6;
-  const file = await encodeMp4({ width: W, height: H, times, bitrate, draw: (i, c) => cam.draw(c, times[i]!) });
+  const bitrate = rate ?? (s.fps > 100 ? 6e6 : 14e6);
+  const file = await encodeMp4({ width: W, height: H, times, bitrate, draw: (i, c) => cam.draw(c, at(times[i]!)) });
   return { file, times, cam };
+}
+
+function base64(b: Uint8Array): string {
+  let text = '';
+  for (let i = 0; i < b.length; i += 32768) text += String.fromCharCode(...b.subarray(i, i + 32768));
+  return btoa(text);
 }
 
 const api = {
   ids: (seed: number): string[] => all(seed).map((s) => s.id),
 
   /** Fertiges MP4 einer Szene als Base64, dazu was eine perfekte Messung ergäbe */
-  async mp4(id: string): Promise<{ data: string; scene: Omit<Scene, 'actors'> & { places: [number, number][] } }> {
+  async mp4(id: string, rate?: number, rest: readonly [number, number] = [0, 0]): Promise<{ data: string; poster: string; scene: Omit<Scene, 'actors'> & { places: [number, number][] } }> {
     const s = find(id);
-    const { file } = await film(s);
-    let text = '';
-    for (let i = 0; i < file.length; i += 32768) text += String.fromCharCode(...file.subarray(i, i + 32768));
+    const { file } = await film(s, rate, rest);
     const { actors, ...scene } = s;
     const cam = new SceneCamera(s);
     // Orte aller Objekte zu Beginn
@@ -40,7 +47,15 @@ const api = {
       const p = cam.truth(a, 0);
       return [p.x, p.y];
     });
-    return { data: btoa(text), scene: { ...scene, places } };
+    // Vorschaubild: mitten in der Bewegung
+    const one = new OffscreenCanvas(W, H);
+    cam.draw(one.getContext('2d', { alpha: false })!, s.start + 0.45 * (s.stop - s.start));
+    const small = new OffscreenCanvas(480, 270);
+    const c = small.getContext('2d')!;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(one, 0, 0, 480, 270);
+    const poster = new Uint8Array(await (await small.convertToBlob({ type: 'image/jpeg', quality: 0.82 })).arrayBuffer());
+    return { data: base64(file), poster: base64(poster), scene: { ...scene, places } };
   },
 
   about: (id: string): { ppm: number; duration: number } => ({ ppm: find(id).ppm, duration: find(id).duration }),

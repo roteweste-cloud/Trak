@@ -3,6 +3,7 @@ import { bodies, film, progress, scale, noScale, say, step, toast, view, type St
 import { goTo, revisit } from '../state/measure.ts';
 import { canFullscreen, fromHomeScreen, full, isApple, toggleFullscreen } from './fullscreen.ts';
 import { Icon } from './components/Icon.tsx';
+import { count, giveFeedback, isOptedOut, onLireo, setUsageOptOut } from './lireo.ts';
 import { Camera } from './steps/Camera.tsx';
 import { Start, Waiting } from './steps/Start.tsx';
 import { Work } from './steps/Work.tsx';
@@ -64,6 +65,7 @@ export function App() {
               data-leaves
               aria-label={full.value ? 'Vollbild beenden' : 'Vollbild'}
               onClick={() => {
+                count('vollbild');
                 if (!toggleFullscreen()) say(isApple ? 'Teilen → „Zum Home-Bildschirm“: Dann startet Trak immer im Vollbild.' : 'Vollbild geht in diesem Browser nicht.', 5000);
               }}
             >
@@ -87,6 +89,7 @@ export function App() {
 }
 
 function Help({ onClose }: { onClose: () => void }) {
+  const off = useSignal(isOptedOut());
   return (
     <div class="lr-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <section class="lr-dialog tk-help" role="dialog" aria-modal="true" aria-label="Hilfe" data-scroll>
@@ -110,6 +113,25 @@ function Help({ onClose }: { onClose: () => void }) {
             </li>
           )}
         </ul>
+        <p class="tk-about">
+          Trak {__TRAK_VERSION__} · Deine Videos bleiben auf diesem Gerät.
+          {onLireo && ' Gezählt werden nur anonyme Aufrufe.'}
+        </p>
+        <div class="tk-row is-wrap">
+          {onLireo && (
+            <button type="button" class="lr-btn" data-leaves onClick={() => (onClose(), giveFeedback())}>
+              <Icon name="feedback" /> Rückmeldung
+            </button>
+          )}
+          {onLireo && (
+            <button type="button" class="lr-btn is-ghost" data-leaves aria-pressed={!off.value} onClick={() => setUsageOptOut((off.value = !off.value))}>
+              Zählen: {off.value ? 'aus' : 'an'}
+            </button>
+          )}
+          <a class="lr-btn is-ghost" data-leaves href="?check">
+            Gerät testen
+          </a>
+        </div>
         <button type="button" class="lr-btn is-icon is-ghost lr-close" aria-label="Schließen" onClick={onClose}>
           <Icon name="close" />
         </button>

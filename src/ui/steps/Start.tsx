@@ -5,11 +5,28 @@ import { film, view } from '../../state/app.ts';
 import { rememberView, reopen, type Resumable } from '../../state/measure.ts';
 import { Icon } from '../components/Icon.tsx';
 import { takeFile } from '../files.ts';
-import { openExample } from '../examples.ts';
+import { EXAMPLES, openExample } from '../examples.ts';
+import { canFullscreen, fromHomeScreen, isApple } from '../fullscreen.ts';
 
 export const resumable = signal<Resumable | null>(null);
 /** Kamera-App ließ sich nicht öffnen: Bildanleitung zeigen */
 export const slomoFailed = signal(false);
+
+/** Auswahl der Beispielvideos ist offen */
+export const examplesOpen = signal(false);
+
+const HINT = 'trak3.home-hinweis';
+const seenHint = (): boolean => {
+  try {
+    if (localStorage.getItem(HINT)) return true;
+    localStorage.setItem(HINT, '1');
+    return false;
+  } catch {
+    return true;
+  }
+};
+/** Einmal, beim ersten Besuch auf iPad oder iPhone */
+const homeHint = signal(isApple && !fromHomeScreen && !seenHint());
 
 export function filmLive(): void {
   rememberView();
@@ -25,6 +42,7 @@ export function filmSlomo(): void {
 
 export function Start() {
   const slomo = hasSlomoCamera();
+  if (examplesOpen.value) return <Examples />;
   return (
     <main class="tk-start">
       <h1>Bewegung filmen, Trak zeichnet das Diagramm</h1>
@@ -51,7 +69,7 @@ export function Start() {
       </div>
       <div class="tk-also">
         {slomo && <FileWay big={false} />}
-        <button type="button" class="lr-btn" onClick={() => void openExample()}>
+        <button type="button" class="lr-btn" onClick={() => (examplesOpen.value = true)}>
           <Icon name="play" /> Beispiel
         </button>
         {(film.value || resumable.value) && (
@@ -66,6 +84,45 @@ export function Start() {
             <Icon name="chart" /> Letzte Messung
           </button>
         )}
+      </div>
+      {homeHint.value && (
+        <div class="lr-card tk-home-hint" role="note">
+          <Icon name="share" size={28} />
+          <p>
+            Tipp: „Teilen“ → „Zum Home-Bildschirm“. Dann startet Trak {canFullscreen ? 'sofort im Vollbild' : 'ohne Browserleiste'} und auch ohne Internet.
+          </p>
+          <button type="button" class="lr-btn" data-leaves onClick={() => (homeHint.value = false)}>
+            Verstanden
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function Examples() {
+  return (
+    <main class="tk-start">
+      <h1>Beispiel wählen</h1>
+      <div class="tk-examples">
+        {EXAMPLES.map((e) => (
+          <button
+            key={e.name}
+            type="button"
+            onClick={() => {
+              examplesOpen.value = false;
+              void openExample(e.name);
+            }}
+          >
+            <img src={`./beispiele/${e.name}.jpg`} alt="" width={480} height={270} />
+            <b>{e.title}</b>
+          </button>
+        ))}
+      </div>
+      <div class="tk-also">
+        <button type="button" class="lr-btn" onClick={() => (examplesOpen.value = false)}>
+          <Icon name="back" /> Zurück
+        </button>
       </div>
     </main>
   );

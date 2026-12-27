@@ -24,9 +24,15 @@ export class Hand {
   async ready(): Promise<void> {
     await this.page.waitForFunction(() => document.querySelector('.tk-still canvas'), null, { timeout: 20000 });
   }
-  async scale(ppm: number): Promise<void> {
-    await this.scene(150, 640);
-    await this.scene(150 + ppm, 640);
+  async scale(ppm: number, x = 150, y = 640): Promise<void> {
+    await this.scene(x, y);
+    await this.scene(x + ppm, y);
+    await this.button('1 m');
+  }
+  /** Der senkrechte Meterstab in den Fallszenen */
+  async stick(ppm: number): Promise<void> {
+    await this.scene(1018, 640);
+    await this.scene(1018, 640 - ppm);
     await this.button('1 m');
   }
   /** Wartet auf die Diagramme; bestätigt die Bahn, falls Trak fragt. Ergebnis: Wurde gefragt? */

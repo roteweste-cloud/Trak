@@ -116,7 +116,7 @@ function ScaleBar() {
             Ohne Maßstab
           </button>
           <p class="tk-say is-ask">
-            {n === 0 ? 'Tippe auf ein Ende einer bekannten Länge, zum Beispiel eines Lineals' : 'Und jetzt auf das andere Ende'}
+            {n === 0 ? (film.value.source === 'beispiel' ? 'Der rot-weiße Stab ist 1 m lang: Tippe auf ein Ende' : 'Tippe auf ein Ende einer bekannten Länge, zum Beispiel eines Lineals') : 'Und jetzt auf das andere Ende'}
           </p>
         </>
       ) : (

@@ -122,6 +122,7 @@ export function restoreClock(stamped: ArrayLike<number>): CameraClock | null {
   // Fehlen viele Bilder, ist der übliche Abstand schon zwei oder drei Takte lang. Kürzere Takte passen aber auch
   // zu mehr Zufällen: Sie müssen deutlich besser sein.
   for (const part of [1, 2, 3]) {
+    if (part > 1 && best.strength > 0.6) break;
     const step = 0.2 / (part * Math.max(ticks, 20));
     let top = best;
     let at = period;

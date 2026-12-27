@@ -26,6 +26,8 @@ export interface Film {
   shifts: (Similarity | null)[];
   fps: number;
   slomo: boolean;
+  /** Beim Filmen kam das Gerät nicht mit */
+  shaky?: boolean;
 }
 
 export interface Body {

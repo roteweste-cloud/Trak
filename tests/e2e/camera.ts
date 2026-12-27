@@ -57,13 +57,14 @@ const hand = new Hand(page);
 const shot = (name: string): Promise<unknown> => (pictures ? page.screenshot({ path: join(pictures, `${name}.png`) }) : Promise.resolve());
 
 async function film(open: string | RegExp): Promise<void> {
-  const t0 = Date.now();
   await hand.button(open);
   await page.getByRole('button', { name: 'Start', exact: true }).and(page.locator(':enabled')).waitFor();
+  // Ab hier läuft das Kamerabild; unter Last kann das Öffnen Sekunden dauern
+  const t0 = Date.now();
   await page.waitForTimeout(1500);
   await shot('kamera');
   await hand.button('Start');
-  await page.waitForTimeout(t0 + (WAIT + scene.duration + 0.4) * 1000 - Date.now());
+  await page.waitForTimeout(t0 + (WAIT + scene.duration - 0.2) * 1000 - Date.now());
   await hand.button('Stopp');
 }
 async function read(name: string): Promise<number> {
@@ -87,7 +88,8 @@ try {
   check('g mit übernommenem Maßstab', Math.abs(g2 / 9.81 - 1) < 0.02, `${g2} m/s²`);
 } catch (e) {
   await shot('kamera-fehler');
-  check('Direkt filmen', false, String((e as Error).message).split('\n')[0]!);
+  const seen = await page.evaluate(() => document.querySelector('.tk-app')?.textContent?.slice(0, 300) ?? '').catch(() => 'Seite antwortet nicht');
+  check('Direkt filmen', false, `${String((e as Error).message).split('\n')[0]} · Bildschirm: ${seen}`);
 }
 await lab.close();
 process.exit(bad ? 1 : 0);

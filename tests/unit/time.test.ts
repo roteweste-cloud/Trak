@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { restoreClock } from '../../src/media/camera-clock.ts';
+import { realTime } from '../../src/media/real-time.ts';
 import { appleSlomo, uniformSlomo } from '../../src/media/slomo-time.ts';
+import { fpsOf, type VideoTimeline } from '../../src/media/timeline.ts';
 
 /** Reproduzierbarer Zufall */
 function rng(seed: number): () => number {
@@ -71,6 +73,24 @@ describe('Takt der Kamera', () => {
     const t: number[] = [0];
     for (let i = 1; i < 90; i++) t.push(t[i - 1]! + 0.033 + 0.045 * r());
     expect(restoreClock(t)).toBeNull();
+  });
+});
+
+describe('Warnung nach dem Filmen', () => {
+  const shaky = (t: number[]): boolean => !!realTime({ times: Float64Array.from(t), end: t[t.length - 1]!, fps: fpsOf(t) } as VideoTimeline, 'direkt', null).shaky;
+  const film = (seed: number, jitter: number, lost: number, wobble = 0): number[] => {
+    const r = rng(seed);
+    let now = 0;
+    return Array.from({ length: 120 }, () => (now += (1 + wobble * r()) / 30) + jitter * r()).filter(() => r() >= lost);
+  };
+
+  it('bleibt bei üblichem Zittern still', () => {
+    for (let s = 1; s <= 60; s++) expect(shaky(film(s, 0.008, 0.05))).toBe(false);
+  });
+  it('meldet sich, wenn der Takt schwankt oder jedes zweite Bild fehlt', () => {
+    let told = 0;
+    for (let s = 1; s <= 60; s++) told += Number(shaky(film(s, 0.004, 0, 1))) + Number(shaky(film(s, 0.004, 0.5)));
+    expect(told).toBeGreaterThan(114);
   });
 });
 

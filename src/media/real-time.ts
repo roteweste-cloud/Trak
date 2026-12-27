@@ -1,6 +1,7 @@
 // Welche echte Zeit gehört zu welcher Stelle der Datei?
 
 import { restoreClock } from './camera-clock.ts';
+import { median } from '../core/math.ts';
 import { appleSlomo, uniformSlomo } from './slomo-time.ts';
 import type { VideoTimeline } from './timeline.ts';
 
@@ -20,6 +21,8 @@ export interface RealTime {
   /** gefilmte Bilder je echter Sekunde */
   fps: number;
   slomo: boolean;
+  /** Beim Filmen kam das Gerät nicht mit: Zeiten ohne erkennbaren Takt oder viele verlorene Bilder */
+  shaky?: boolean;
 }
 
 /** Eine Zeitlupe, die iPadOS auf 30 Bilder/s umgerechnet hat, enthält in den Übergängen ungleiche Bildabstände. */
@@ -50,7 +53,10 @@ export function realTime(tl: VideoTimeline, source: Source, choice: SlomoChoice)
     // Die ersten Bilder kommen, bevor die Kamera gleichmäßig läuft
     const usable = all.filter((i) => tl.times[i]! - tl.times[0]! > 0.3);
     const enough = usable.length > 12 ? usable : all;
-    return clock ? { ...plain(clock.times, enough), fps: 1 / clock.period } : plain(tl.times, enough);
+    if (clock) return { ...plain(clock.times, enough), fps: 1 / clock.period, shaky: clock.dropped > 0.3 * (n + clock.dropped) };
+    const gaps = enough.slice(1).map((i) => tl.times[i]! - tl.times[i - 1]!);
+    const usual = median(gaps);
+    return { ...plain(tl.times, enough), shaky: median(gaps.map((g) => Math.abs(g - usual))) > 0.08 * usual };
   }
   if (source === 'beispiel' || tl.fps > 45) return plain(tl.times);
 

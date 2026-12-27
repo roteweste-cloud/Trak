@@ -155,6 +155,7 @@ export async function begin(film: Blob, source: Source, choice: SlomoChoice = nu
       shifts: index.map(() => null),
       fps: rt.fps,
       slomo: rt.slomo,
+      shaky: !!rt.shaky,
     };
     app.now.value = app.film.value.times[0]!;
     if (saved?.film) {
@@ -268,7 +269,10 @@ export function goTo(s: app.Step): void {
   app.view.value = 'messung';
   app.step.value = s;
   if (s === 3 && !app.progress.value) showMiddle();
-  if (s === 4) showStart();
+  if (s === 4) {
+    showStart();
+    if (app.film.value.shaky) app.say('Das Gerät kam beim Filmen nicht mit, die Werte sind ungenau. Filme am besten noch einmal.', 8000);
+  }
 }
 
 /** Bahn bestätigt */

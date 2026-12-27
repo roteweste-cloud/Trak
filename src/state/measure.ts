@@ -136,7 +136,7 @@ export async function begin(film: Blob, source: Source, choice: SlomoChoice = nu
           onProgress: (s) => current() && (app.progress.value = { text: 'Trak sucht die Bewegung im Video', share: s }),
         });
         if (!current()) return;
-        range = meter.range();
+        range = meter.range(rt.times);
       }
       index = chooseFrames(rt, range);
     }

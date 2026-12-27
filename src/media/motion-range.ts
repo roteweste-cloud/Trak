@@ -6,6 +6,8 @@ import type { RealTime } from './real-time.ts';
 export const MAX_FRAMES = 360;
 /** Rand vor und nach der Bewegung (s) */
 const MARGIN = 0.3;
+/** So lange darf es zwischendurch ruhig sein (s): Umkehrpunkte eines Pendels gehören zur Bewegung */
+const PAUSE = 0.7;
 /** So viele Bilder je Sekunde sollen beim Ausdünnen übrig bleiben. */
 const ENOUGH_FPS = 24;
 
@@ -39,8 +41,8 @@ export class ActivityMeter {
     this.last = sum;
   }
 
-  /** Aktivster Abschnitt als Bildnummern */
-  range(): [number, number] | null {
+  /** Aktivster Abschnitt als Bildnummern; `times`: echte Zeit je Bildnummer */
+  range(times: ArrayLike<number>): [number, number] | null {
     const n = this.level.length;
     if (n < 6) return null;
     const sorted = [...this.level].sort((a, b) => a - b);
@@ -49,14 +51,12 @@ export class ActivityMeter {
     const limit = calm + Math.max(0.25 * (peak - calm), 0.15);
     let best: { a: number; b: number; sum: number } | null = null;
     let now: { a: number; b: number; sum: number } | null = null;
-    let quiet = 0;
     for (let i = 0; i < n; i++) {
       if (this.level[i]! > limit) {
         now ??= { a: i, b: i, sum: 0 };
         now.b = i;
         now.sum += this.level[i]! - limit;
-        quiet = 0;
-      } else if (now && ++quiet > 5) {
+      } else if (now && times[this.index[i]!]! - times[this.index[now.b]!]! > PAUSE) {
         if (!best || now.sum > best.sum) best = now;
         now = null;
       }

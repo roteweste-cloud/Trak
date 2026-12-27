@@ -54,6 +54,12 @@ function solveWith(l: Float64Array, n: number, b: Float64Array): Float64Array {
   return x;
 }
 
+/** Kürzester Abstand der Stützstellen (s): Schneller ändert sich eine Beschleunigung im Schulversuch nicht. */
+const FINEST = 0.06;
+
+/** So viel besser muss eine rauere Kurve sein. */
+const ROUGHER = 0.8;
+
 export interface SplineOptions {
   weights?: ArrayLike<number>;
   pins?: Pin[];
@@ -66,7 +72,7 @@ export function fitSpline(t: ArrayLike<number>, v: ArrayLike<number>, o: SplineO
   const n = t.length;
   const t0 = o.from ?? t[0]!;
   const t1 = Math.max(t0 + 1e-6, o.to ?? t[n - 1]!);
-  const parts = clamp(Math.ceil(n / 2.5), 1, 48);
+  const parts = clamp(Math.ceil(Math.min(n / 2.5, (t1 - t0) / FINEST)), 1, 48);
   const h = (t1 - t0) / parts;
   const m = parts + 3;
   const pins = o.pins ?? [];
@@ -136,7 +142,8 @@ export function fitSpline(t: ArrayLike<number>, v: ArrayLike<number>, o: SplineO
     for (let e = 8; e >= -4; e -= 0.75) {
       const r = solve(10 ** e);
       if (!r) continue;
-      if (r.gcv < best * 0.98) {
+      // Rauer nur, wenn es deutlich besser passt: Reste des Bildrauschens hängen von Bild zu Bild zusammen
+      if (r.gcv < best * ROUGHER) {
         best = r.gcv;
         coef = Float64Array.from(r.c);
       }

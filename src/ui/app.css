@@ -1,0 +1,132 @@
+/* Trak: nur was das Lireo-Design nicht schon mitbringt */
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg); position: fixed; inset: 0; width: 100%; }
+#app { height: 100%; }
+.tk-app { height: 100%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.tk-app [hidden] { display: none !important; }
+.tk-app button:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+.tk-app label.lr-btn, .tk-app label.tk-way { cursor: pointer; }
+.tk-app label:focus-within { outline: 3px solid var(--lr-focus); outline-offset: 2px; }
+.lr-head .lr-level:disabled { opacity: 0.45; }
+
+/* ───────────── Start ───────────── */
+.tk-start { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--lr-s6); padding: var(--lr-s4); text-align: center; }
+.tk-start h1 { margin: 0; font-size: var(--lr-fs-hero); font-weight: 750; letter-spacing: -0.01em; }
+.tk-lead { margin: 0; font-size: 18px; color: var(--lr-ink-2); }
+.tk-ways { display: flex; gap: var(--lr-s5); width: min(820px, 100%); }
+.tk-way {
+  appearance: none; font: inherit; color: var(--lr-ink); cursor: pointer; flex: 1 1 0; min-height: 240px; padding: var(--lr-s5);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--lr-s3); text-align: center;
+  border-radius: var(--lr-r-xl); background: var(--lr-surface); border: 2px solid var(--lr-primary-line); box-shadow: var(--lr-shadow-2);
+}
+.tk-way:active { background: var(--lr-primary-soft); border-color: var(--lr-primary); }
+.tk-way b { font-size: 24px; font-weight: 750; }
+.tk-way small { font-size: 16px; line-height: 1.35; color: var(--lr-ink-2); max-width: 260px; }
+.tk-way-icon { width: 88px; height: 88px; border-radius: 999px; display: grid; place-items: center; color: #fff; background: var(--lr-grad-primary); box-shadow: var(--lr-shadow-primary); }
+.tk-also { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--lr-s3); }
+.tk-also .lr-btn { min-height: 52px; padding: 0 var(--lr-s5); font-size: 16px; }
+.tk-guide { display: flex; gap: var(--lr-s4); margin: 0; padding: 0; list-style: none; width: min(900px, 100%); }
+.tk-guide li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: var(--lr-s3); padding: var(--lr-s4); border-radius: var(--lr-r-lg); background: var(--lr-surface); box-shadow: var(--lr-shadow-1); font-size: 16px; line-height: 1.3; }
+.tk-guide .lr-icon { width: 40px; height: 40px; color: var(--lr-primary); }
+
+/* ───────────── Arbeitsfläche ───────────── */
+.tk-work { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tk-work > .tk-video { margin: var(--lr-gap) var(--lr-gap) 0; }
+.tk-split { flex: 1; min-height: 0; display: flex; gap: var(--lr-gap); padding: var(--lr-gap) var(--lr-gap) 0; }
+.tk-video { background: #0a1226; border-radius: var(--lr-r-lg); }
+.tk-video > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.tk-video > video[data-front] { transform: scaleX(-1); }
+.tk-still, .tk-over { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tk-still { background: #0a1226; }
+.tk-still canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tk-lens { position: absolute; left: 0; top: 0; width: 132px; height: 132px; display: none; border-radius: 999px; border: 3px solid #fff; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); pointer-events: none; z-index: 4; }
+.tk-rec, .tk-fps { position: absolute; top: var(--lr-s3); right: var(--lr-s3); align-items: center; }
+.tk-rec i { width: 14px; height: 14px; border-radius: 99px; background: #ff5a5f; animation: tk-blink 1s infinite alternate; }
+@keyframes tk-blink { to { opacity: 0.25; } }
+
+.tk-time { position: absolute; left: var(--lr-s3); right: var(--lr-s3); bottom: 0; height: 44px; cursor: pointer; touch-action: none; }
+.tk-time::before, .tk-time i { content: ""; position: absolute; left: 0; top: 19px; height: 6px; border-radius: 6px; }
+.tk-time::before { right: 0; background: rgba(255, 255, 255, 0.35); box-shadow: 0 0 0 1px rgba(9, 16, 36, 0.4); }
+.tk-time i { background: #5cc8ff; }
+.tk-time b { position: absolute; top: 10px; width: 24px; height: 24px; margin-left: -12px; border-radius: 99px; background: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5); }
+
+/* ───────────── Leiste unten ───────────── */
+.tk-bar { flex: none; min-height: 80px; display: flex; align-items: center; gap: var(--lr-s3); padding: var(--lr-s3) var(--lr-gap); }
+.tk-bar .lr-btn { min-height: 52px; font-size: 16px; }
+.tk-bar .lr-btn.is-icon { width: 52px; }
+.tk-bar .tk-main { min-height: 56px; padding: 0 var(--lr-s6); font-size: 18px; font-weight: 700; border-radius: var(--lr-r); }
+.tk-bar .tk-length { min-width: 104px; padding: 0 var(--lr-s4); }
+.tk-say { flex: 1; min-width: 0; margin: 0; font-size: 16px; line-height: 1.3; color: var(--lr-ink-2); }
+.tk-say.is-ask { font-size: 20px; font-weight: 700; color: var(--lr-ink); }
+.tk-dot, .tk-stop { width: 18px; height: 18px; background: #ff6b70; border-radius: 99px; flex: none; }
+.tk-stop { border-radius: 4px; background: #fff; }
+.tk-bar .is-stop { background: var(--lr-bad); border-color: transparent; color: #fff; }
+.tk-busy { flex: 1; display: flex; align-items: center; gap: var(--lr-s4); font-size: 18px; font-weight: 700; }
+.tk-busy span { white-space: nowrap; }
+.tk-busy progress { flex: 1; height: 12px; appearance: none; -webkit-appearance: none; border: 0; border-radius: 99px; overflow: hidden; background: var(--lr-line-2); }
+.tk-busy progress::-webkit-progress-bar { background: var(--lr-line-2); }
+.tk-busy progress::-webkit-progress-value { background: var(--lr-primary); border-radius: 99px; }
+.tk-busy progress::-moz-progress-bar { background: var(--lr-primary); }
+
+.tk-keys { flex: 1; display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.tk-bar .tk-key { min-height: 44px; min-width: 48px; padding: 0; font-size: 20px; font-weight: 700; }
+.tk-own { min-width: 128px; padding-right: 4px; }
+.tk-own output { flex: 1; font-size: 22px; font-weight: 750; text-align: right; }
+.tk-bar .tk-own .lr-btn { min-height: 44px; min-width: 48px; padding: 0; color: var(--lr-primary-strong); font-weight: 700; }
+
+/* ───────────── Diagramme ───────────── */
+.tk-work[data-step="4"] .tk-video { flex: 0 1 42%; }
+.tk-charts { flex: 1 1 58%; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--lr-gap); }
+.tk-chart { flex: 1 1 0; padding: var(--lr-s3) var(--lr-s3) var(--lr-s2); gap: var(--lr-s1); }
+.tk-none { flex: 1; justify-content: center; text-align: center; font-size: 18px; color: var(--lr-ink-2); }
+.tk-chart-head { display: flex; align-items: center; justify-content: space-between; gap: var(--lr-s2); min-height: 28px; }
+.tk-chart-head h2 { margin: 0; font-size: var(--lr-fs-card); font-weight: 700; }
+.tk-chart sub { font-size: 0.72em; line-height: 0; }
+.tk-read { display: flex; gap: var(--lr-s3); align-items: baseline; font-size: 16px; white-space: nowrap; }
+.tk-read b { font-size: 19px; font-weight: 750; }
+.tk-tabs { display: flex; background: var(--lr-surface-2); border: 1px solid var(--lr-line); border-radius: var(--lr-r-sm); }
+.tk-tabs button { appearance: none; border: 0; background: transparent; font: inherit; font-size: 16px; font-weight: 600; min-width: 46px; min-height: 44px; padding: 0 6px; color: var(--lr-ink); border-radius: var(--lr-r-sm); cursor: pointer; }
+.tk-tabs button[aria-checked="true"] { background: var(--lr-primary-soft); box-shadow: inset 0 0 0 1.5px var(--lr-primary); color: var(--lr-primary-strong); }
+.tk-notes { display: flex; flex-wrap: wrap; gap: var(--lr-s2); }
+.tk-note { appearance: none; font: inherit; font-size: 15px; font-weight: 600; min-height: 32px; display: inline-flex; align-items: center; gap: 0.6em; padding: 0 10px; border-radius: 8px; border: 0; color: var(--lr-ink); }
+.tk-note.is-slope { background: var(--lr-warn-soft); color: var(--lr-warn-ink); }
+.tk-note.is-fit { background: var(--lr-surface-2); box-shadow: inset 0 0 0 1px var(--lr-line-2); cursor: pointer; min-height: 40px; }
+.tk-plot { flex: 1; min-height: 0; min-width: 0; position: relative; touch-action: none; cursor: crosshair; }
+.tk-plot svg { position: absolute; inset: 0; display: block; }
+.tk-grid line { stroke: var(--lr-line); }
+.tk-axis line { stroke: var(--lr-ink-2); stroke-width: 1.5; }
+.lr-plot .tk-label { font-size: 14px; font-weight: 600; fill: var(--lr-ink); }
+.lr-plot .lr-sym { font-family: "Times New Roman", "STIX Two Text", Georgia, serif; font-size: 1.15em; }
+.tk-line { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round; }
+.tk-dots { fill: currentColor; fill-opacity: 0.4; }
+.tk-fit { fill: none; stroke: var(--lr-ink); stroke-width: 2; stroke-dasharray: 7 5; }
+.tk-cursor { stroke: var(--lr-ink-3); stroke-width: 1.5; }
+.tk-mark { stroke: #fff; stroke-width: 2.5; }
+.tk-slope path { fill: rgba(245, 158, 11, 0.16); stroke: var(--lr-warn-ink); stroke-width: 1.5; }
+.tk-slope .tk-tangent { fill: none; stroke-width: 2.5; }
+.lr-plot .tk-slope text { font-weight: 700; fill: var(--lr-warn-ink); paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+
+/* ───────────── Hilfe ───────────── */
+.tk-help ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--lr-s4); font-size: 18px; line-height: 1.35; }
+.tk-help li { display: flex; gap: var(--lr-s3); align-items: center; }
+.tk-help .lr-icon { color: var(--lr-primary); }
+.tk-app .lr-dialog { max-height: calc(100vh - 48px); }
+.tk-app .lr-toast { bottom: 96px; max-width: calc(100% - 32px); text-align: center; }
+
+/* Hochkant: Video oben, Diagramme darunter */
+@media (max-aspect-ratio: 1/1) {
+  .tk-split { flex-direction: column; }
+  .tk-work[data-step="4"] .tk-video { flex: 0 0 34%; }
+  .tk-bar { flex-wrap: wrap; justify-content: flex-end; }
+  .tk-say.is-ask { flex: 1 0 100%; }
+  .tk-bar .tk-say:not(.is-ask) { flex: 1 1 40%; }
+  .tk-start h1 { font-size: 24px; }
+  .tk-guide { flex-wrap: wrap; }
+  .tk-guide li { flex: 1 1 40%; }
+}
+@media (max-width: 560px) {
+  .tk-ways { flex-direction: column; }
+  .tk-way { min-height: 150px; }
+  .tk-way-icon { width: 64px; height: 64px; }
+}
+.tk-way-icon .lr-icon { width: 44px; height: 44px; }

@@ -11,6 +11,8 @@ export default defineConfig(({ mode }) => ({
   plugins: [preact(), ...(mode === 'ipad' ? [basicSsl()] : [])],
   define: { __TRAK_VERSION__: JSON.stringify(version) },
   // Klassischer Worker: Modul-Worker kennt Safari 15 zwar, klassische sind dort aber am besten erprobt.
+  optimizeDeps: { include: ['preact', 'preact/hooks', 'preact/jsx-runtime', 'preact/jsx-dev-runtime', '@preact/signals'] },
+  resolve: { dedupe: ['preact'] },
   worker: { format: 'iife' },
   build: { target: ['safari15', 'chrome100', 'firefox110'], sourcemap: true },
 }));

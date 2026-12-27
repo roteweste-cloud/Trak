@@ -27,6 +27,34 @@ async function film(s: Scene): Promise<{ file: Uint8Array; times: Float64Array; 
 const api = {
   ids: (seed: number): string[] => all(seed).map((s) => s.id),
 
+  /** Fertiges MP4 einer Szene als Base64, dazu was eine perfekte Messung ergäbe */
+  async mp4(id: string): Promise<{ data: string; scene: Omit<Scene, 'actors'> }> {
+    const s = find(id);
+    const { file } = await film(s);
+    let text = '';
+    for (let i = 0; i < file.length; i += 32768) text += String.fromCharCode(...file.subarray(i, i + 32768));
+    const { actors: _, ...scene } = s;
+    return { data: btoa(text), scene };
+  },
+
+  about: (id: string): { ppm: number; duration: number } => ({ ppm: find(id).ppm, duration: find(id).duration }),
+
+  /** Einzelbilder als JPEG (Base64) für die simulierte Kamera */
+  async jpegs(id: string, times: number[]): Promise<string[]> {
+    const cam = new SceneCamera(find(id));
+    const one = new OffscreenCanvas(W, H);
+    const c = one.getContext('2d', { alpha: false })!;
+    const out: string[] = [];
+    for (const t of times) {
+      cam.draw(c, t);
+      const b = new Uint8Array(await (await one.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
+      let text = '';
+      for (let k = 0; k < b.length; k += 32768) text += String.fromCharCode(...b.subarray(k, k + 32768));
+      out.push(btoa(text));
+    }
+    return out;
+  },
+
   /** Übersicht: fünf Zeitpunkte einer Szene nebeneinander */
   sheet(ids: string[], w: number): string {
     const h = Math.round((w * H) / W);

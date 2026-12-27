@@ -4,12 +4,15 @@ import { useSignal } from '@preact/signals';
 import {
   askSlomo,
   bodies,
+  charts,
+  deep,
   ends,
   film,
   finding,
   motion,
   noScale,
   playing,
+  pointing,
   progress,
   scale,
   scaleKept,
@@ -23,16 +26,20 @@ import { ChartCard } from '../components/ChartCard.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { DIGITS, KeyBar, typeDigit } from '../components/KeyBar.tsx';
 import { VideoStage } from '../components/VideoStage.tsx';
-import { diagramsOf } from '../diagrams.ts';
+import { EntryBar, entry, More, toggleDeep } from '../more/More.tsx';
+import { chartsNow } from '../series.ts';
 import { hasSlomoCamera } from '../../camera/slomo-link.ts';
 import { filmLive, filmSlomo } from './Start.tsx';
 import { takeFile } from '../files.ts';
 
 export function Work() {
   return (
-    <main class="tk-work" data-step={step.value}>
+    <main class="tk-work" data-step={step.value} data-deep={step.value === 4 && deep.value ? (pointing.value ? 'zeigen' : '') : undefined}>
       <div class="tk-split">
-        <VideoStage />
+        <div class="tk-left" style={film.value ? { '--shape': `${film.value.w} / ${film.value.h}` } : undefined}>
+          <VideoStage />
+          {step.value === 4 && deep.value && <More />}
+        </div>
         {step.value === 4 && <Charts />}
       </div>
       {step.value === 2 && <ScaleBar />}
@@ -162,36 +169,22 @@ export function PlayButton() {
   );
 }
 
-const chosen: Record<string, [string, string]> = { wurf: ['x-t', 'y-t'], gerade: ['s-t', 'v-t'], bogen: ['s-t', 'v-t'] };
-
 function Charts() {
-  const pick = useSignal(chosen);
   const m = motion.value;
   if (!m) return <section class="lr-card tk-none">Zu wenige Messpunkte für ein Diagramm. Tippe oben auf „Verfolgen“ und wähle das Objekt.</section>;
-  const all = diagramsOf(m);
-  const two = pick.value[m.kind]!;
+  const two = chartsNow();
   return (
     <div class="tk-charts">
-      {two.map((id, i) => {
-        const d = all.find((q) => q.id === id) ?? all[i]!;
-        return (
-          <ChartCard
-            key={i}
-            m={m}
-            d={d}
-            onPick={(next) => {
-              const list = [...two] as [string, string];
-              list[i] = next;
-              pick.value = { ...pick.value, [m.kind]: list };
-            }}
-          />
-        );
-      })}
+      {([0, 1] as const).map((i) => (
+        <ChartCard key={i} series={two[i]} where={i} onPick={(s) => (charts.value = i === 0 ? [[s], two[1]] : [two[0], [s]])} />
+      ))}
     </div>
   );
 }
 
 function ChartBar() {
+  if (entry.value) return <EntryBar />;
+  const kept = scaleKept.value && scale.value && !deep.value;
   return (
     <footer class="tk-bar">
       <PlayButton />
@@ -201,7 +194,10 @@ function ChartBar() {
       <button type="button" class="lr-btn" aria-pressed={showFit.value} onClick={() => (showFit.value = !showFit.value)}>
         <Icon name="curve" /> Ausgleich
       </button>
-      <p class="tk-say">{scaleKept.value && scale.value ? `Maßstab vom letzten Versuch: ${fmt(scale.value.metres * 100, 0)} cm` : ''}</p>
+      <button type="button" class="lr-btn" aria-pressed={deep.value} onClick={toggleDeep}>
+        <Icon name="sliders" /> Genauer auswerten
+      </button>
+      <p class="tk-say">{kept ? `Maßstab übernommen: ${fmt(scale.value!.metres * 100, 0)} cm` : ''}</p>
       <Next />
     </footer>
   );

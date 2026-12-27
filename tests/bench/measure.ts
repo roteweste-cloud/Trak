@@ -45,7 +45,7 @@ const hidden = (m: ClipMeta, x: number, y: number, r: number): boolean =>
   (!!m.pole && x > m.pole.x - 0.7 * r && x < m.pole.x + m.pole.w + 0.7 * r && y > m.pole.y - 0.7 * r && y < m.pole.y + m.pole.h + 0.7 * r) ||
   x < r || y < r || x > 1280 - r || y > 720 - r;
 
-export function compare(m: ClipMeta, t: Track, who: number): { offset: number; error: number; worst: number; found: number; right: boolean } {
+export function compare(m: ClipMeta, t: Track, who: number): { offset: number; mx: number; my: number; error: number; worst: number; found: number; right: boolean } {
   const dx: number[] = [];
   const dy: number[] = [];
   let need = 0;
@@ -70,7 +70,14 @@ export function compare(m: ClipMeta, t: Track, who: number): { offset: number; e
   const size = (m.actors[who]!.r * m.w) / 1280;
   const offset = Math.hypot(mx, my);
   const error = e.reduce((a, b) => a + b, 0) / Math.max(1, e.length);
-  return { offset, error, worst: Math.max(0, ...e), found: got / Math.max(1, need), right: offset < Math.max(3, 1.2 * size) && median(e) < 1.5 && got > 0.4 * need };
+  return { offset, mx, my, error, worst: Math.max(0, ...e), found: got / Math.max(1, need), right: offset < Math.max(3, 1.2 * size) && median(e) < 1.5 && got > 0.4 * need };
+}
+
+function strayAt(m: ClipMeta, t: Track, i: number, c: { mx: number; my: number }): number {
+  const p = t.points[i];
+  if (!p) return 0;
+  const [x, y] = seenAt(m, ...m.truth[0]![i]!);
+  return Math.hypot(p.x - x - c.mx, p.y - y - c.my);
 }
 
 export function measure(id: string): Outcome {
@@ -91,16 +98,21 @@ export function measure(id: string): Outcome {
   const refineMs = lap();
   const all = track ? meta.truth.map((_, k) => compare(meta, track, k)) : [];
   const r = all.sort((a, b) => a.offset + a.error - b.offset - b.error)[0];
-  // Tipp mit etwas Zittern auf das Objekt, mitten in der Bewegung
+  // Tipp wie mit dem Finger, deutlich neben der Mitte, mitten in der Bewegung
   const tapAt = (who: number, u: number): { i: number; x: number; y: number } => {
     let i = Math.round((meta.start + u * (meta.stop - meta.start)) * meta.fps);
     while (i > 1 && hidden(meta, ...meta.truth[who]![i]!, 1.5 * meta.actors[who]!.r)) i--;
     const [x, y] = seenAt(meta, ...meta.truth[who]![i]!);
-    return { i, x: x + 1.5, y: y - 1.5 };
+    const off = Math.max(2, (0.35 * meta.actors[who]!.r * meta.w) / 1280);
+    return { i, x: x + off, y: y - off };
   };
   t0 = performance.now();
-  const tapped = s.pick([tapAt(0, 0.45)]);
+  const tap = tapAt(0, 0.45);
+  const tapped = s.pick([tap]);
   const tapMs = lap();
+  // Der angetippte Messpunkt muss am Objekt liegen, nicht am Finger
+  const hit = tapped && compare(meta, tapped, 0);
+  const spike = tapped && hit ? strayAt(meta, tapped, tap.i, hit) : 0;
   const out: Outcome = {
     id,
     right: !!r?.right,
@@ -109,7 +121,7 @@ export function measure(id: string): Outcome {
     error: r?.error ?? NaN,
     worst: r?.worst ?? NaN,
     found: r?.found ?? 0,
-    tapRight: !!tapped && compare(meta, tapped, 0).right,
+    tapRight: !!hit?.right && spike < 2.5,
     tapMs,
     addMs,
     decideMs,

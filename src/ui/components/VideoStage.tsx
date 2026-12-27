@@ -10,8 +10,12 @@ import {
   bodies,
   ends,
   film,
+  deep,
   motion,
   now,
+  panel,
+  pointing,
+  zero,
   playing,
   progress,
   scale,
@@ -20,6 +24,8 @@ import {
   still,
 } from '../../state/app.ts';
 import { pickAt, seek, video } from '../../state/measure.ts';
+import { metresPerPixel } from '../../physics/scale.ts';
+import { zeroHeight } from '../series.ts';
 
 /** Lage des Videos in der Bühne */
 interface Box {
@@ -28,8 +34,6 @@ interface Box {
   /** Bühnenpixel je Bildpunkt der Auswertung */
   k: number;
 }
-
-export const addMode = { current: null as null | ((x: number, y: number) => void) };
 
 const LENS = 132;
 
@@ -76,14 +80,14 @@ export function VideoStage() {
     const c = canvas.current;
     const b = boxRef.current;
     // Abhängigkeiten auch dann lesen, wenn noch nichts zu zeichnen ist
-    const scene = { f: film.value, ends: ends.value, scale: scale.value, bodies: bodies.value, active: active.value, t: now.value, step: step.value, m: motion.value, busy: progress.value };
+    const scene = { f: film.value, ends: ends.value, scale: scale.value, bodies: bodies.value, active: active.value, t: now.value, step: step.value, m: motion.value, busy: progress.value, zero: deep.value && panel.value === 'energie' ? zeroLine() : null };
     if (!c || !b || !scene.f) return;
     draw(c, b, size, scene, shift());
   });
   useEffect(() => {
     const c = canvas.current;
     if (c && box && f)
-      draw(c, box, size, { f, ends: ends.value, scale: scale.value, bodies: bodies.value, active: active.value, t: now.value, step: step.value, m: motion.value, busy: progress.value }, shift());
+      draw(c, box, size, { f, ends: ends.value, scale: scale.value, bodies: bodies.value, active: active.value, t: now.value, step: step.value, m: motion.value, busy: progress.value, zero: deep.value && panel.value === 'energie' ? zeroLine() : null }, shift());
   });
 
   const toImage = (e: PointerEvent): [number, number] => {
@@ -156,8 +160,13 @@ export function VideoStage() {
     }
     if (g.mode !== 'tipp' || progress.value) return;
     const [x, y] = apply(invert(shift()), p[0], p[1]);
-    if (addMode.current) addMode.current(x, y);
-    else if (step.value === 3) void pickAt(x, y);
+    if (step.value === 4 && pointing.value === 'null') {
+      zero.value = y;
+      pointing.value = null;
+    } else if (step.value === 4 && pointing.value === 'objekt') {
+      pointing.value = null;
+      void pickAt(x, y, true);
+    } else if (step.value === 3) void pickAt(x, y);
   };
   const cancel = (): void => {
     gesture.current = null;
@@ -285,6 +294,14 @@ interface Scene {
   step: number;
   m: typeof motion.value;
   busy: unknown;
+  /** Nullhöhe im Bezugsbild */
+  zero: number | null;
+}
+
+function zeroLine(): number | null {
+  const k = metresPerPixel(scale.value);
+  if (zero.value !== null) return zero.value;
+  return k && Number.isFinite(zeroHeight.value) ? -zeroHeight.value / k : null;
 }
 
 function draw(c: HTMLCanvasElement, b: Box, size: { w: number; h: number }, s: Omit<Scene, 'f'> & { f: Scene['f'] | null }, shift: Similarity): void {
@@ -322,6 +339,18 @@ function draw(c: HTMLCanvasElement, b: Box, size: { w: number; h: number }, s: O
     return;
   }
   if (s.busy) return;
+  if (s.zero !== null) {
+    const l = at(0, s.zero);
+    const r = at(f.w, s.zero);
+    ctx.setLineDash([9, 6]);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#b892ff';
+    ctx.beginPath();
+    ctx.moveTo(...l);
+    ctx.lineTo(...r);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // Bahnen: helle Punkte mit dunklem Rand, das gezeigte Bild hervorgehoben
   let here = 0;

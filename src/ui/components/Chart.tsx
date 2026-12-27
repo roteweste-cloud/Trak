@@ -61,7 +61,9 @@ export function ticks(lo: number, hi: number, count: number): number[] {
 }
 
 export function label(v: number, step: number): string {
-  const digits = clamp(Math.ceil(-Math.log10(step) - 1e-9) + (/^[^1-9]*25/.test(step.toPrecision(2)) ? 1 : 0), 0, 4);
+  // So viele Nachkommastellen, dass der Abstand der Striche genau dargestellt wird (2,5 → eine)
+  let digits = 0;
+  while (digits < 4 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-6) digits++;
   return v.toFixed(digits).replace('.', ',').replace('-', '−');
 }
 

@@ -2,6 +2,7 @@
 
 import { fitPolynomial } from '../physics/fit.ts';
 import { rawVelocity, sample, type Channel, type Motion } from '../physics/motion.ts';
+import { energiesAt, momentumAt } from '../physics/energy.ts';
 import { fmt, fmt3 } from '../core/format.ts';
 
 export type Point = { t: number; v: number };
@@ -16,9 +17,42 @@ export interface Diagram {
   order: 0 | 1 | 2;
   channel: number;
   unit: string;
+  /** Energie und Impuls gibt es erst mit einer Masse */
+  needsMass?: 'kin' | 'pot' | 'sum' | 'p';
+}
+
+/** Masse in kg und Nullhöhe in m */
+export interface Setting {
+  mass: number;
+  level: number;
+}
+
+/** Energie und Impuls, nur mit Maßstab in Metern */
+function heavy(m: Motion): Diagram[] {
+  if (m.unit !== 'm') return [];
+  const e = (id: string, part: string, color: string, needsMass: Diagram['needsMass']): Diagram => ({
+    id,
+    name: 'E-t',
+    symbol: ['E', part],
+    color,
+    order: 0,
+    channel: 0,
+    unit: 'J',
+    needsMass,
+  });
+  return [
+    e('ekin', 'kin', 'sky', 'kin'),
+    e('epot', 'pot', 'violet', 'pot'),
+    e('eges', 'ges', 'magenta', 'sum'),
+    { id: 'p-t', name: 'p-t', symbol: ['p'], color: 'teal', order: 0, channel: 0, unit: 'kg·m/s', needsMass: 'p' },
+  ];
 }
 
 export function diagramsOf(m: Motion, accel = false): Diagram[] {
+  return accel ? [...basic(m, true), ...heavy(m)] : basic(m, false);
+}
+
+function basic(m: Motion, accel: boolean): Diagram[] {
   const len = m.unit === 'm' ? 'm' : 'px';
   const units = [len, `${len}/s`, `${len}/s²`] as const;
   const make = (id: string, symbol: Diagram['symbol'], color: string, order: 0 | 1 | 2, channel: number): Diagram => ({
@@ -48,7 +82,18 @@ export function diagramsOf(m: Motion, accel = false): Diagram[] {
 
 export const channelOf = (m: Motion, d: Diagram): Channel => m.channels[Math.min(d.channel, m.channels.length - 1)]!;
 
-export function curveOf(m: Motion, d: Diagram): { lines: Point[][]; dots: Point[] } {
+/** Wert der Größe zur Zeit t (0 = Beginn der Bewegung) */
+export function valueOf(m: Motion, d: Diagram, t: number, s?: Setting): number | null {
+  if (d.needsMass === 'p') return momentumAt(m, t, s!.mass);
+  if (d.needsMass) return energiesAt(m, t, s!.mass, s!.level)?.[d.needsMass] ?? null;
+  return channelOf(m, d).at(t, d.order);
+}
+
+export function curveOf(m: Motion, d: Diagram, s?: Setting): { lines: Point[][]; dots: Point[] } {
+  if (d.needsMass) {
+    const lines = sample(m, m.channels[0]!, 0).map((part) => part.map(({ t }) => ({ t, v: valueOf(m, d, t, s) ?? 0 })));
+    return { lines, dots: [] };
+  }
   const c = channelOf(m, d);
   if (d.id === 'y-x') {
     const x = m.channels[0]!;
@@ -80,6 +125,7 @@ const signed = (v: number): string => (Math.abs(v) < 0.005 ? '' : ` ${v < 0 ? '�
 
 /** Ausgleichskurve durch die Punkte des Abschnitts, in dem der Zeiger steht */
 export function fitAt(m: Motion, d: Diagram, t: number, kind: FitKind): FitResult | null {
+  if (d.needsMass || d.order > 1 || d.id === 'y-x') return null;
   const ph = m.phases.find((p) => t <= p.to + 1e-9) ?? m.phases[m.phases.length - 1]!;
   const { dots } = curveOf(m, d);
   const inside = dots.filter((p) => p.t >= ph.from - 1e-9 && p.t <= ph.to + 1e-9);
@@ -114,7 +160,7 @@ export function fitAt(m: Motion, d: Diagram, t: number, kind: FitKind): FitResul
 
 /** Steigungsdreieck an der Kurve bei t */
 export function slopeAt(m: Motion, d: Diagram, t: number): { t0: number; t1: number; v0: number; v1: number; slope: number } | null {
-  if (d.order > 1 || d.id === 'y-x') return null;
+  if (d.order > 1 || d.id === 'y-x' || d.needsMass) return null;
   const c = channelOf(m, d);
   const v = c.at(t, d.order);
   const slope = c.at(t, (d.order + 1) as 1 | 2);

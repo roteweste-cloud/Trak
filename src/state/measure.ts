@@ -43,9 +43,11 @@ interface Saved {
   bodies: app.Body[];
   active: number;
   trim: { from: number | null; to: number | null };
+  more?: { deep: boolean; charts: typeof app.charts.value; zero: number | null; formulas: [string, string] };
 }
 
 function clear(): void {
+  archive();
   run++;
   stop?.abort();
   stop = null;
@@ -67,6 +69,34 @@ function clear(): void {
   app.showSlope.value = false;
   app.showFit.value = false;
   app.fitKind.value = {};
+  app.deep.value = false;
+  app.panel.value = 'kurven';
+  app.charts.value = null;
+  app.focus.value = 0;
+  app.zero.value = null;
+  app.formulas.value = ['', ''];
+  app.pointing.value = null;
+}
+
+const KEEP = 10;
+
+/** Fertige Messung zu den früheren legen: nur Messwerte, ohne Video */
+function archive(): void {
+  const f = app.film.value;
+  if (!f || !app.motion.value || app.finding.value !== 'sicher') return;
+  const list = app.past.value;
+  const count = Math.max(0, ...list.map((p) => Number(/\d+/.exec(p.name)?.[0] ?? 0)));
+  const entry: app.Past = {
+    id: `v${f.times[0]}-${Date.now()}`,
+    name: `Versuch ${count + 1}`,
+    at: Date.now(),
+    scale: metresPerPixel(app.scale.value),
+    times: f.times,
+    bodies: app.bodies.value.map(({ track, kind, mass }) => ({ track, kind, mass })),
+    trim: app.trim.value,
+  };
+  app.past.value = [entry, ...list].slice(0, KEEP);
+  void save('frueher', app.past.value);
 }
 
 class Problem extends Error {}
@@ -134,6 +164,12 @@ export async function begin(film: Blob, source: Source, choice: SlomoChoice = nu
       app.bodies.value = saved.bodies;
       app.active.value = saved.active;
       app.trim.value = saved.trim;
+      if (saved.more) {
+        app.deep.value = saved.more.deep;
+        app.charts.value = saved.more.charts;
+        app.zero.value = saved.more.zero;
+        app.formulas.value = saved.more.formulas;
+      }
       if (saved.bodies.length) {
         app.finding.value = saved.finding;
         app.progress.value = null;
@@ -326,7 +362,13 @@ export async function pickAt(x: number, y: number, add = false): Promise<void> {
     const next = [...list];
     next[me] = old ? { ...old, track, taps } : newBody(track, taps);
     app.bodies.value = next;
-    app.active.value = me;
+    app.active.value = add ? app.active.value : me;
+    if (add) {
+      // Beide gleich übereinander zeigen, dafür ist das zweite Objekt meist da
+      const ids = app.motions.value[app.active.value]?.kind === 'wurf' ? ['x-t', 'y-t'] : ['s-t', 'v-t'];
+      const all = next.map((_, k) => k).filter((k) => (app.motions.value[k]?.kind === 'wurf') === (ids[0] === 'x-t'));
+      app.charts.value = [all.map((of) => ({ of, id: ids[0]! })), all.map((of) => ({ of, id: ids[1]! }))];
+    }
     if (app.step.value === 3) app.finding.value = 'fraglich';
   } catch (e) {
     if (mine !== run) return;
@@ -483,6 +525,7 @@ effect(() => {
     bodies: app.bodies.value,
     active: app.active.value,
     trim: app.trim.value,
+    more: { deep: app.deep.value, charts: app.charts.value, zero: app.zero.value, formulas: app.formulas.value },
   };
   if (!state || app.view.value !== 'messung') return;
   clearTimeout(timer);
@@ -497,6 +540,7 @@ export interface Resumable {
 
 /** Liegt eine unterbrochene Messung auf dem Gerät? Alte Videos werden dabei gelöscht. */
 export async function findSaved(): Promise<Resumable | null> {
+  app.past.value = (await load<app.Past[]>('frueher')) ?? [];
   const s = await load<Saved>('stand');
   if (!s || Date.now() - s.at > DAY) {
     await drop('stand');
@@ -506,6 +550,14 @@ export async function findSaved(): Promise<Resumable | null> {
   const f = await load<Blob>('film');
   if (!f) return null;
   return { fresh: Date.now() - s.at < 10 * 60_000, open: () => begin(f, s.source, s.choice, s) };
+}
+
+/** Objekt wieder entfernen; eins bleibt immer übrig. */
+export function removeBody(k: number): void {
+  if (app.bodies.value.length < 2) return;
+  app.bodies.value = app.bodies.value.filter((_, i) => i !== k);
+  app.active.value = Math.min(app.active.value, app.bodies.value.length - 1);
+  app.charts.value = null;
 }
 
 export async function forget(): Promise<void> {

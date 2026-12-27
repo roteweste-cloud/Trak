@@ -28,13 +28,19 @@ const api = {
   ids: (seed: number): string[] => all(seed).map((s) => s.id),
 
   /** Fertiges MP4 einer Szene als Base64, dazu was eine perfekte Messung ergäbe */
-  async mp4(id: string): Promise<{ data: string; scene: Omit<Scene, 'actors'> }> {
+  async mp4(id: string): Promise<{ data: string; scene: Omit<Scene, 'actors'> & { places: [number, number][] } }> {
     const s = find(id);
     const { file } = await film(s);
     let text = '';
     for (let i = 0; i < file.length; i += 32768) text += String.fromCharCode(...file.subarray(i, i + 32768));
-    const { actors: _, ...scene } = s;
-    return { data: btoa(text), scene };
+    const { actors, ...scene } = s;
+    const cam = new SceneCamera(s);
+    // Orte aller Objekte zu Beginn
+    const places = actors.map((_, a): [number, number] => {
+      const p = cam.truth(a, 0);
+      return [p.x, p.y];
+    });
+    return { data: btoa(text), scene: { ...scene, places } };
   },
 
   about: (id: string): { ppm: number; duration: number } => ({ ppm: find(id).ppm, duration: find(id).duration }),

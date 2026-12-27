@@ -181,9 +181,28 @@ export class VisionSession {
       const t = follow(this.looks, this.noise, this.seedOf(p), taps, placesOf(others));
       if (t) return t;
     }
-    // 3. nur der Tipp selbst: Größe aus der Umgebung schätzen
+    // 3. ein Ding, das im getippten Bild noch oder schon ruht: Bahnen bis dorthin verfolgen und vergleichen
+    const resting = this.atRest(taps, others);
+    if (resting) return resting;
+    // 4. nur der Tipp selbst: Größe aus der Umgebung schätzen
     const r = this.sizeAt(last);
     return follow(this.looks, this.noise, { points: [...taps], rx: r, ry: r }, taps, placesOf(others), 3);
+  }
+
+  private atRest(taps: readonly Known[], others: readonly Track[]): Track | null {
+    const list = this.proposals!.flatMap((p) => {
+      const when = this.searched.filter((_, k) => p.blobs[k]);
+      if (!when.length || !taps.every((t) => t.i < when[0]! || t.i > when[when.length - 1]!)) return [];
+      // Gehört der Fleck schon einem anderen Objekt?
+      const mine = p.blobs.filter((b, q) => b && !others.some((o) => near(o, this.searched[q]!, b))).length;
+      const seen = p.blobs.filter((b) => b).length;
+      return mine > 0.6 * seen ? [p] : [];
+    });
+    for (const p of list.sort((a, b) => b.rating - a.rating).slice(0, 4)) {
+      const t = follow(this.looks, this.noise, this.seedOf(p), [], placesOf(others));
+      if (t && taps.every((q) => near(t, q.i, q))) return t;
+    }
+    return null;
   }
 
   /** Halbe Größe des Dings an einer Stelle: kleinster Fleck, der sie enthält, sonst ein üblicher Wert */
@@ -251,6 +270,12 @@ export class VisionSession {
     }
     return findProposals(this.layers, this.searched.map((i) => frames[i]!.time), ref.w, ref.h);
   }
+}
+
+/** Liegt die Stelle in diesem Bild auf dem Objekt der Bahn? */
+function near(t: Track, i: number, at: { x: number; y: number }): boolean {
+  const p = t.points[i];
+  return !!p && Math.abs(p.x - at.x) < t.rx + 4 && Math.abs(p.y - at.y) < t.ry + 4;
 }
 
 function sameWay(a: Track, b: Track): boolean {

@@ -42,6 +42,16 @@ export interface Motion {
   circle: { x: number; y: number; r: number } | null;
   /** Messunsicherheit des Orts in der Einheit der Länge */
   noise: number;
+  axis: Axis;
+  /** Ort und Geschwindigkeit im Bild: x nach rechts, y nach oben, Ursprung oben links */
+  place(t: number): { x: number; y: number; vx: number; vy: number } | null;
+}
+
+/** Ursprung (Bildpunkte) und bei gerader Bahn die Richtung von s */
+export interface Axis {
+  x: number;
+  y: number;
+  dir: [number, number] | null;
 }
 
 export interface MotionOptions {
@@ -49,6 +59,8 @@ export interface MotionOptions {
   scale: number | null;
   /** von Hand gewählt, sonst erkennt Trak die Art selbst */
   kind?: Kind | null;
+  /** Achse eines anderen Objekts: gleicher Ursprung und gleiche Richtung, damit Kurven vergleichbar sind */
+  like?: Axis | null;
   /** von Hand gesetzte Grenzen in Videozeit */
   from?: number | null;
   to?: number | null;
@@ -377,10 +389,20 @@ export function analyseMotion(all: readonly Spot[], o: MotionOptions): Motion | 
   // Messgrößen
   let values: { key: Channel['key']; of: (s: { x: number; y: number }) => number }[];
   let shown: Motion['circle'] = null;
-  const origin = begin && !launched ? { x: begin.x, y: begin.y } : moving[0]!;
+  /** gerade Bahn: Richtung von s im Bild (y nach unten) */
+  let along: [number, number] = [1, 0];
+  /** Bogen: Winkel aus s */
+  let turn: (s: number) => number = (v) => v;
+  const home = begin && !launched ? { x: begin.x, y: begin.y } : { x: moving[0]!.x, y: moving[0]!.y };
+  // Fast gleiche Richtung (12°): Achse des anderen Objekts übernehmen
+  const other = o.like?.dir;
+  const shared = kind === 'gerade' && !!other && Math.abs(other[0] * line.ux + other[1] * line.uy) > 0.978;
+  const origin = o.like && (kind === 'wurf' || shared) ? { x: o.like.x, y: o.like.y } : home;
   if (kind === 'gerade') {
     const probe = moving[Math.min(moving.length - 1, Math.max(2, Math.floor((parts[0] ?? moving).length * 0.6)))]!;
-    const sign = (probe.x - origin.x) * line.ux + (probe.y - origin.y) * line.uy < 0 ? -1 : 1;
+    const forward = shared ? other![0] * line.ux + other![1] * line.uy : (probe.x - home.x) * line.ux + (probe.y - home.y) * line.uy;
+    const sign = forward < 0 ? -1 : 1;
+    along = [line.ux * sign, line.uy * sign];
     values = [{ key: 's', of: (s) => k * sign * ((s.x - origin.x) * line.ux + (s.y - origin.y) * line.uy) }];
   } else if (kind === 'bogen') {
     const c = circle!;
@@ -401,6 +423,7 @@ export function analyseMotion(all: readonly Spot[], o: MotionOptions): Motion | 
     const swings = span < 2.9 && Math.min(...list) > -1.7 && Math.max(...list) < 1.7;
     const zero = swings ? 0 : list[0]!;
     const sign = swings || list[list.length - 1]! >= zero ? 1 : -1;
+    turn = (v) => (v * sign) / (k * c.r) + zero;
     values = [{ key: 's', of: (s) => k * c.r * sign * ((angles.get(s) ?? angle(s)) - zero) }];
   } else {
     values = [
@@ -423,7 +446,7 @@ export function analyseMotion(all: readonly Spot[], o: MotionOptions): Motion | 
       const pins: Pin[] = [];
       if (i === 0 && begin && !launched) {
         const w = Math.min(rest, 12);
-        pins.push({ t: 0, order: 0, value: v.of(origin), weight: w });
+        pins.push({ t: 0, order: 0, value: v.of(home), weight: w });
         if (begin.still) pins.push({ t: 0, order: 1, value: 0, weight: 60 * w });
       }
       return fitSpline(mine.map((s) => s.t), mine.map((s) => s.v), { weights: mine.map((s) => s.w), pins, from: ph.from, to: ph.to });
@@ -439,7 +462,24 @@ export function analyseMotion(all: readonly Spot[], o: MotionOptions): Motion | 
       },
     };
   });
+  const place: Motion['place'] = (t) => {
+    const a = channels[0]!.at(t);
+    const va = channels[0]!.at(t, 1);
+    if (a === null || va === null) return null;
+    if (kind === 'gerade')
+      return { x: k * origin.x + a * along[0], y: -(k * origin.y + a * along[1]), vx: va * along[0], vy: -va * along[1] };
+    if (kind === 'bogen') {
+      const c = shown!;
+      const w = turn(a);
+      const dw = turn(a + va) - w;
+      return { x: k * (c.x + c.r * Math.sin(w)), y: -k * (c.y + c.r * Math.cos(w)), vx: k * c.r * Math.cos(w) * dw, vy: k * c.r * Math.sin(w) * dw };
+    }
+    const b = channels[1]!.at(t)!;
+    return { x: k * origin.x + a, y: -k * origin.y + b, vx: va, vy: channels[1]!.at(t, 1)! };
+  };
   return {
+    axis: { x: origin.x, y: origin.y, dir: kind === 'gerade' ? along : null },
+    place,
     kind,
     t: moving.map((s) => s.t - start),
     frames: moving.map((s) => s.i),

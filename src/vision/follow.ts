@@ -127,8 +127,10 @@ export function follow(
       if (x < -5 || y < -5 || x > w + 5 || y > h + 5) return null;
       const f = exposure * dt;
       const tt = smear(centred, vx * f, vy * f);
-      matcher.load(looks[i]!, bg, tt, tap?.x ?? x, tap?.y ?? y, tap ? 4 : r);
-      let found = matcher.search(tap ? 4 : r, 4, LEAST).map((m) => matcher.refine(m));
+      // Ein Finger trifft selten genau die Mitte: Das Objekt darf bis zu einer guten halben Größe daneben liegen
+      const reach = tap ? Math.min(22, Math.ceil(4 + 0.6 * size)) : r;
+      matcher.load(looks[i]!, bg, tt, tap?.x ?? x, tap?.y ?? y, reach);
+      let found = matcher.search(reach, 4, LEAST).map((m) => matcher.refine(m));
       if (tap) {
         const best = found[0];
         const m = best && best.q > 0.35 ? best : { x: tap.x, y: tap.y, q: 0.5, seen: 1 };

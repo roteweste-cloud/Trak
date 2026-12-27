@@ -75,7 +75,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
 .tk-bar .tk-own .lr-btn { min-height: 44px; min-width: 48px; padding: 0; color: var(--lr-primary-strong); font-weight: 700; }
 
 /* ───────────── Diagramme ───────────── */
-.tk-work[data-step="4"] .tk-video { flex: 0 1 42%; }
+.tk-work[data-step="4"] .tk-left { flex: 0 1 42%; }
 .tk-charts { flex: 1 1 58%; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--lr-gap); }
 .tk-chart { flex: 1 1 0; padding: var(--lr-s3) var(--lr-s3) var(--lr-s2); gap: var(--lr-s1); }
 .tk-none { flex: 1; justify-content: center; text-align: center; font-size: 18px; color: var(--lr-ink-2); }
@@ -106,6 +106,53 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
 .tk-slope .tk-tangent { fill: none; stroke-width: 2.5; }
 .lr-plot .tk-slope text { font-weight: 700; fill: var(--lr-warn-ink); paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
 
+/* ───────────── Genauer auswerten ───────────── */
+.tk-left { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--lr-gap); }
+.tk-work[data-deep] .tk-video { flex: none; aspect-ratio: var(--shape); max-height: 45%; }
+@media (max-height: 700px) {
+  .tk-work[data-deep] .tk-video { max-height: 36%; }
+}
+.tk-work[data-deep="zeigen"] .tk-video { max-height: 60%; }
+.tk-more { flex: 1; padding: var(--lr-s2); gap: var(--lr-s2); }
+.tk-more-tabs { display: flex; gap: 2px; padding-bottom: var(--lr-s1); border-bottom: 1px solid var(--lr-line); }
+.tk-more-tabs button { appearance: none; border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 600; color: var(--lr-ink-2); flex: 1 1 0; min-width: 0; min-height: 52px; padding: 4px 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-radius: var(--lr-r-sm); cursor: pointer; }
+.tk-more-tabs .lr-icon { width: 22px; height: 22px; }
+.tk-more-tabs button[aria-selected="true"] { background: var(--lr-primary-soft); color: var(--lr-primary-strong); }
+.tk-more-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: var(--lr-s2); }
+.tk-row { display: flex; align-items: center; gap: var(--lr-s2); font-size: 15px; font-weight: 600; }
+.tk-row.is-wrap { flex-wrap: wrap; }
+.tk-more .lr-btn { padding: 0 var(--lr-s3); }
+.tk-more .lr-btn .lr-sym { font-size: 1.15em; }
+.tk-seg { display: flex; background: var(--lr-surface-2); border: 1px solid var(--lr-line); border-radius: var(--lr-r-sm); }
+.tk-seg button { appearance: none; border: 0; background: transparent; font: inherit; font-size: 15px; font-weight: 600; color: var(--lr-ink); min-height: 44px; min-width: 44px; padding: 0 var(--lr-s3); border-radius: var(--lr-r-sm); cursor: pointer; }
+.tk-seg button[aria-checked="true"] { background: var(--lr-primary-soft); color: var(--lr-primary-strong); box-shadow: inset 0 0 0 1.5px var(--lr-primary); }
+.tk-pick { display: flex; flex-direction: column; gap: 2px; }
+.tk-pick-name { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; min-height: 24px; }
+.tk-pick-name .lr-btn { margin: -8px 0; }
+.tk-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tk-chip { appearance: none; font: inherit; font-size: 18px; font-weight: 700; min-width: 48px; min-height: 44px; padding: 0 8px; border-radius: var(--lr-r-sm); border: 1.5px solid var(--lr-line-2); background: var(--lr-surface); cursor: pointer; }
+.tk-chip sub, .tk-more sub { font-size: 0.7em; line-height: 0; }
+.tk-chip[aria-pressed="true"] { border-color: currentColor; box-shadow: inset 0 0 0 1.5px currentColor; background: var(--lr-surface-2); }
+.tk-marker { flex: none; vertical-align: -2px; }
+.tk-hint { margin: 0; font-size: 15px; line-height: 1.35; color: var(--lr-ink-2); }
+.tk-hint.is-formula { font-size: 19px; font-weight: 700; color: var(--lr-ink); }
+.tk-hint small { display: block; font-size: 14px; font-weight: 500; color: var(--lr-ink-2); }
+.tk-table { border-collapse: collapse; width: 100%; font-size: 15px; text-align: right; }
+.tk-table th, .tk-table td { padding: 4px 8px; border-bottom: 1px solid var(--lr-line); white-space: nowrap; }
+.tk-table th { font-weight: 700; }
+.tk-table th small { font-weight: 500; color: var(--lr-ink-2); }
+.tk-table tr[aria-current] { background: var(--lr-primary-soft); font-weight: 700; }
+.tk-chart[data-focus] { box-shadow: 0 0 0 2px var(--lr-primary), var(--lr-shadow-2); }
+.tk-read[data-many] { flex: 1; flex-wrap: wrap; row-gap: 0; }
+.tk-read[data-many] b { font-size: 16px; }
+.tk-note.is-own { background: var(--lr-surface-2); box-shadow: inset 0 0 0 1px var(--lr-line-2); gap: 1em; }
+.tk-bar.is-formula { flex-direction: column; align-items: stretch; gap: var(--lr-s2); }
+.tk-bar.is-formula .tk-keys { display: grid; grid-template-columns: repeat(15, minmax(0, 1fr)); }
+.tk-bar.is-formula .tk-key { min-width: 0; font-size: 18px; }
+.tk-formula { display: flex; gap: var(--lr-s3); align-items: center; }
+.tk-formula output { flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; padding: 0 var(--lr-s4); font-size: 22px; font-weight: 700; background: var(--lr-surface); border: 1px solid var(--lr-primary); border-radius: var(--lr-r-sm); overflow: hidden; }
+.tk-formula output span { color: var(--lr-ink-3); font-weight: 500; }
+
 /* ───────────── Hilfe ───────────── */
 .tk-help ul { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--lr-s4); font-size: 18px; line-height: 1.35; }
 .tk-help li { display: flex; gap: var(--lr-s3); align-items: center; }
@@ -116,7 +163,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
 /* Hochkant: Video oben, Diagramme darunter */
 @media (max-aspect-ratio: 1/1) {
   .tk-split { flex-direction: column; }
-  .tk-work[data-step="4"] .tk-video { flex: 0 0 34%; }
+  .tk-work[data-step="4"] .tk-left { flex: 0 0 34%; }
+  .tk-work[data-deep] .tk-left { flex-basis: 38%; flex-direction: row; }
+  .tk-work[data-deep] .tk-left .tk-video { flex: 1 1 46%; aspect-ratio: auto; max-height: none; }
+  .tk-work[data-deep] .tk-more { flex: 1 1 54%; }
   .tk-bar { flex-wrap: wrap; justify-content: flex-end; }
   .tk-say.is-ask { flex: 1 0 100%; }
   .tk-bar .tk-say:not(.is-ask) { flex: 1 1 40%; }

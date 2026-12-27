@@ -12,6 +12,9 @@ import type { VideoTimeline } from './timeline.ts';
 const CALM = 30;
 const BRISK = 45;
 
+/** Rechenzeit, die je Sekunde für das Auslesen der Bilder zur Verfügung steht (ms) */
+const ROOM = 920;
+
 interface FrameMeta {
   mediaTime: number;
 }
@@ -156,7 +159,8 @@ export class FrameReader {
     if (!this.ctx || this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;
       this.canvas.height = h;
-      this.ctx = this.canvas.getContext('2d', { willReadFrequently: true, alpha: false })!;
+      // Ohne „willReadFrequently“: Dann darf die Grafikkarte verkleinern.
+      this.ctx = this.canvas.getContext('2d', { alpha: false })!;
       this.ctx.imageSmoothingEnabled = true;
       this.ctx.imageSmoothingQuality = 'medium';
     }
@@ -240,6 +244,7 @@ export class FrameReader {
       let pending: { i: number; image: ImageData } | null = null;
       let lastIndex = -1;
       let calm = 0;
+      let seen = 0;
       let busy = 0;
       let alive = performance.now();
       let nudges = 0;
@@ -281,8 +286,15 @@ export class FrameReader {
         }
         const missed = lastIndex >= 0 && i > lastIndex + 1;
         lastIndex = i;
-        busy = busy * 0.8 + (performance.now() - t0) * 0.2;
-        if (mayHurry) {
+        const took = performance.now() - t0;
+        busy = busy ? busy * 0.85 + took * 0.15 : took;
+        // Zu langsam für dieses Tempo: gleich langsamer abspielen statt später alles noch einmal
+        const slowest = busy > 0 ? ROOM / (busy * this.shownFps) : Infinity;
+        if (!o.rough && ++seen >= 10 && rate > slowest * 1.1 && rate > 0.3) {
+          rate = Math.max(0.3, slowest);
+          mayHurry = false;
+          setRate(rate);
+        } else if (mayHurry) {
           calm = missed ? 0 : calm + 1;
           if (missed && rate > startRate) {
             rate = startRate;

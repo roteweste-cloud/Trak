@@ -90,9 +90,57 @@ export const motions = computed<(Motion | null)[]>(() => {
   if (!f) return [];
   const mpp = metresPerPixel(scale.value);
   const { from, to } = trim.value;
-  return bodies.value.map((b) => analyseMotion(spotsOf(b.track, f.times), { scale: mpp, kind: b.kind, from, to }));
+  const out: (Motion | null)[] = [];
+  for (const b of bodies.value) {
+    const first = out[0];
+    out.push(analyseMotion(spotsOf(b.track, f.times), { scale: mpp, kind: b.kind, from, to, like: first ? first.axis : null }));
+  }
+  return out;
 });
 export const motion = computed<Motion | null>(() => motions.value[active.value] ?? null);
+
+// ───────────── Genauer auswerten ─────────────
+
+/** Eine Kurve im Diagramm: Objekt (Nummer) oder frühere Messung (Kennung), dazu die Größe */
+export interface Series {
+  of: number | string;
+  id: string;
+}
+export type Panel = 'kurven' | 'objekte' | 'energie' | 'funktion' | 'daten';
+
+export const deep = signal(false);
+export const panel = signal<Panel>('kurven');
+/** Kurven je Diagramm; null = was Trak von sich aus zeigt */
+export const charts = signal<[Series[], Series[]] | null>(null);
+/** Diagramm, auf das sich Kurvenwahl und eigene Funktion beziehen */
+export const focus = signal<0 | 1>(0);
+/** Nullhöhe im Bezugsbild (Bildpunkte); null = tiefster Punkt der Bahn */
+export const zero = signal<number | null>(null);
+/** eigene Funktion je Diagramm */
+export const formulas = signal<[string, string]>(['', '']);
+/** Was der nächste Tipp ins Video bewirkt */
+export const pointing = signal<null | 'objekt' | 'null'>(null);
+
+/** Frühere Messung: nur die Punkte, kein Video */
+export interface Past {
+  id: string;
+  name: string;
+  at: number;
+  scale: number | null;
+  times: number[];
+  bodies: { track: PlainTrack; kind: Kind | null; mass: number | null }[];
+  trim: { from: number | null; to: number | null };
+}
+export const past = signal<Past[]>([]);
+export const pastMotions = computed(() => {
+  const out = new Map<string, Motion>();
+  for (const p of past.value) {
+    const b = p.bodies[0];
+    const m = b && analyseMotion(spotsOf(b.track, p.times), { scale: p.scale, kind: b.kind, ...p.trim });
+    if (m) out.set(p.id, m);
+  }
+  return out;
+});
 
 /** Nummer des gezeigten Bildes innerhalb der Messung */
 export const shownFrame = computed(() => {

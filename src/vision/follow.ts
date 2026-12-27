@@ -19,6 +19,8 @@ export interface Seed {
   /** halbe Breite und Höhe */
   rx: number;
   ry: number;
+  /** Stellen, an denen das Objekt vielleicht auch war; zählen nur, wenn das Aussehen passt */
+  hints?: Known[];
 }
 
 export interface TrackPoint extends Known {
@@ -98,7 +100,7 @@ export function follow(
     const matcher = new Matcher(noise);
     // Mitte der Vorlage auf den Schwerpunkt legen
     const centred = recentre(t, learned.dx, learned.dy);
-    const known = interpolator(shifted, times);
+    let known = interpolator(shifted, times);
     const speedAt = (i: number): [number, number] => {
       const a = known(Math.max(shifted[0]!.i, i - 1));
       const b = known(Math.min(shifted[shifted.length - 1]!.i, i + 1));
@@ -107,6 +109,10 @@ export function follow(
       return d > 0 ? [(b.x - a.x) / d, (b.y - a.y) / d] : [0, 0];
     };
     exposure = measureExposure(looks, bg, matcher, centred, shifted, speedAt, dt, round === 0 ? 4 : 2);
+    if (round === 0 && confirmHints(looks, bg, matcher, centred, seed.hints ?? [], shifted, times, dt, exposure)) {
+      known = interpolator(shifted, times);
+      exposure = measureExposure(looks, bg, matcher, centred, shifted, speedAt, dt, 3);
+    }
 
     const layers: (Spot & { m: Match })[][] = Array.from({ length: n }, () => []);
     const visit = (i: number, x: number, y: number, r: number, vx: number, vy: number): Match | null => {
@@ -162,6 +168,43 @@ export function follow(
   return result;
 }
 
+/** Prüft Hinweise am Aussehen und nimmt passende in die bekannten Punkte auf. */
+function confirmHints(
+  looks: readonly Look[],
+  bg: LocalBackground,
+  matcher: Matcher,
+  t: Template,
+  hints: readonly Known[],
+  pts: Known[],
+  times: ArrayLike<number>,
+  dt: number,
+  exposure: number,
+): boolean {
+  const have = new Set(pts.map((p) => p.i));
+  let any = false;
+  for (const [k, p] of hints.entries()) {
+    if (have.has(p.i)) continue;
+    const a = hints[k - 1] ?? p;
+    const b = hints[k + 1] ?? p;
+    let best: Match | null = null;
+    // Neben einem Knick zählt die Geschwindigkeit der einen oder der anderen Seite
+    for (const [u, v] of [[a, b], [a, p], [p, b]] as const) {
+      const d = times[v.i]! - times[u.i]!;
+      if (d <= 0 || d > 6 * dt) continue;
+      const f = (exposure * dt) / d;
+      matcher.load(looks[p.i]!, bg, smear(t, (v.x - u.x) * f, (v.y - u.y) * f), p.x, p.y, 4);
+      const m = matcher.search(4, 1, 0.4)[0];
+      if (m && (!best || m.q > best.q)) best = m;
+      if (best && best.q > 0.75) break;
+    }
+    if (!best || best.q < 0.5) continue;
+    pts.push({ i: p.i, x: best.x, y: best.y });
+    any = true;
+  }
+  pts.sort((a, b) => a.i - b.i);
+  return any;
+}
+
 /** Vor dem ersten und nach dem letzten bekannten Bild Schritt für Schritt weitersuchen */
 function outward(
   dir: 1 | -1,
@@ -188,7 +231,22 @@ function outward(
     const vy = span ? (b.y - a.y) / span : 0;
     const d = times[i]! - times[b.i]!;
     const r = Math.min(24, Math.ceil(4 + 0.45 * Math.hypot(vx, vy) * Math.abs(d) + 3 * missed));
-    const m = visit(i, b.x + vx * d, b.y + vy * d, r, vx, vy);
+    let m = visit(i, b.x + vx * d, b.y + vy * d, r, vx, vy);
+    const far = Math.hypot(vx, vy) * Math.abs(d);
+    if ((!m || m.q < 0.45) && far > 2) {
+      // Aufprall oder Stoß: eine oder beide Richtungen kehren sich um, mit passender Unschärfe suchen
+      let keep = layers[i]!;
+      const turns: [number, number][] = [[-vx, -vy]];
+      if (Math.abs(vx) > 0.25 * Math.abs(vy) && Math.abs(vy) > 0.25 * Math.abs(vx)) turns.push([vx, -vy], [-vx, vy]);
+      for (const [tx, ty] of turns) {
+        const n = visit(i, b.x + 1.15 * tx * d, b.y + 1.15 * ty * d, Math.min(24, Math.ceil(4 + 0.7 * far)), 1.2 * tx, 1.2 * ty);
+        if (n && n.q > (m?.q ?? 0) + 0.1) {
+          m = n;
+          keep = layers[i]!;
+        }
+      }
+      layers[i] = keep;
+    }
     if (m && m.q > 0.3) {
       trail.push({ i, x: m.x, y: m.y });
       missed = 0;

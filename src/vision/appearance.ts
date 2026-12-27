@@ -338,6 +338,9 @@ export class Matcher {
   private t: Template | null = null;
   private pts = new Int32Array(0);
   private count = 0;
+  private lastSeen = 0;
+  /** Bildpunkte der Vorlage mit Deckkraft */
+  private solid = 0;
   private readonly cap: number;
 
   constructor(noise: number) {
@@ -357,64 +360,118 @@ export class Matcher {
     this.y0 = Math.floor(y - t.h / 2) - r;
     readPatch(look, this.x0, this.y0, this.im);
     back.read(this.x0, this.y0, this.bg);
-    // Höchstens rund 500 Vergleichspunkte, damit auch große Objekte schnell gehen
+    // Rund 260 Vergleichspunkte, damit auch große Objekte schnell gehen
     let n = 0;
     for (let o = 0; o < t.a.length; o++) if (t.a[o]! > 0.04) n++;
-    const skip = Math.max(1, Math.floor(Math.sqrt(n / 500)));
+    this.solid = n;
+    const skip = Math.max(1, Math.round(Math.sqrt(n / 260)));
     if (this.pts.length < n) this.pts = new Int32Array(n);
     this.count = 0;
     for (let j = 0; j < t.h; j += skip)
       for (let i = 0; i < t.w; i += skip) if (t.a[j * t.w + i]! > 0.04) this.pts[this.count++] = j * t.w + i;
   }
 
-  /** Güte bei ganzzahliger Lage (i, j) im Suchfenster */
-  private score(i: number, j: number): { q: number; seen: number } {
-    const { im, bg, pts, count, cap } = this;
-    const t = this.t!;
+  /** Güte bei ganzzahliger Lage (i, j) im Suchfenster; `skip` > 1 vergleicht nur jeden wievielten Punkt */
+  private score(i: number, j: number, skip: number): number {
+    const { pts, count, cap } = this;
+    const { y: iy, b: ib, r: ir, w: iw } = this.im;
+    const { y: by, b: bb, r: br } = this.bg;
+    const { y: ty, b: tb, r: tr, a: ta, w: tw } = this.t!;
     let eb = 0;
     let em = 0;
     let full = 0;
     let vis = 0;
     let all = 0;
-    for (let k = 0; k < count; k++) {
+    for (let k = 0; k < count; k += skip) {
       const p = pts[k]!;
-      const tj = (p / t.w) | 0;
-      const o = (j + tj) * im.w + i + p - tj * t.w;
-      const v = im.y[o]!;
-      const a = t.a[p]!;
-      const wa = a;
-      all += wa;
+      const tj = (p / tw) | 0;
+      const o = (j + tj) * iw + i + p - tj * tw;
+      const v = iy[o]!;
+      const a = ta[p]!;
+      all += a;
       if (v !== v) continue; // außerhalb des Bildes
-      const by = bg.y[o]!;
-      const bb = bg.b[o]!;
-      const br = bg.r[o]!;
-      const my = t.y[p]! + (1 - a) * by;
-      const mb = t.b[p]! + (1 - a) * bb;
-      const mr = t.r[p]! + (1 - a) * br;
-      const eM = (v - my) ** 2 + CHROMA * ((im.b[o]! - mb) ** 2 + (im.r[o]! - mr) ** 2);
-      const eB = (v - by) ** 2 + CHROMA * ((im.b[o]! - bb) ** 2 + (im.r[o]! - br) ** 2);
-      const c = (my - by) ** 2 + CHROMA * ((mb - bb) ** 2 + (mr - br) ** 2);
+      const y0 = by[o]!;
+      const b0 = bb[o]!;
+      const r0 = br[o]!;
+      const f = 1 - a;
+      const my = ty[p]! + f * y0;
+      const mb = tb[p]! + f * b0;
+      const mr = tr[p]! + f * r0;
+      const vb = ib[o]!;
+      const vr = ir[o]!;
+      let d1 = v - my;
+      let d2 = vb - mb;
+      let d3 = vr - mr;
+      const eM = d1 * d1 + CHROMA * (d2 * d2 + d3 * d3);
+      d1 = v - y0;
+      d2 = vb - b0;
+      d3 = vr - r0;
+      const eB = d1 * d1 + CHROMA * (d2 * d2 + d3 * d3);
+      d1 = my - y0;
+      d2 = mb - b0;
+      d3 = mr - r0;
+      const c = d1 * d1 + CHROMA * (d2 * d2 + d3 * d3);
       const top = c > cap ? c : cap;
       eb += eB < top ? eB : top;
       em += eM < top ? eM : top;
       full += c;
-      if (eM < 0.3 * c + 0.12 * cap) vis += wa;
+      if (eM < 0.3 * c + 0.12 * cap) vis += a;
     }
-    return { q: full > 0 ? (eb - em) / full : -1, seen: all > 0 ? vis / all : 0 };
+    this.lastSeen = all > 0 ? vis / all : 0;
+    return full > 0 ? (eb - em) / full : -1;
   }
 
   /** Beste Stellen im Umkreis, höchstens `max`, voneinander getrennt */
   search(r: number, max: number, least: number): Match[] {
     const t = this.t!;
     const side = 2 * r + 2;
-    const map = new Float32Array(side * side);
+    const map = new Float32Array(side * side).fill(-9);
     const seen = new Float32Array(side * side);
-    for (let j = 0, o = 0; j < side; j++)
-      for (let i = 0; i < side; i++, o++) {
-        const s = this.score(i, j);
-        map[o] = s.q;
-        seen[o] = s.seen;
+    const fill = (i: number, j: number): void => {
+      const o = j * side + i;
+      if (map[o]! > -9) return;
+      map[o] = this.score(i, j, 1);
+      seen[o] = this.lastSeen;
+    };
+    if (r <= 3) for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) fill(i, j);
+    else {
+      // Grob in Zweierschritten mit wenigen Punkten, dann nur um die besten Stellen herum genau
+      const n = side >> 1;
+      const rough = new Float32Array(n * n);
+      const skip = Math.max(1, Math.floor(this.count / 90));
+      for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o++) rough[o] = this.score(2 * i, 2 * j, skip);
+      const tops: number[] = [];
+      for (let j = 0, o = 0; j < n; j++)
+        for (let i = 0; i < n; i++, o++) {
+          const v = rough[o]!;
+          if (v < least - 0.35) continue;
+          if (i > 0 && rough[o - 1]! > v) continue;
+          if (i < n - 1 && rough[o + 1]! >= v) continue;
+          if (j > 0 && rough[o - n]! > v) continue;
+          if (j < n - 1 && rough[o + n]! >= v) continue;
+          tops.push(o);
+        }
+      tops.sort((a, b) => rough[b]! - rough[a]!);
+      for (const o of tops.slice(0, max + 2)) {
+        let ci = 2 * (o % n);
+        let cj = 2 * ((o / n) | 0);
+        for (let hop = 0; hop < 4; hop++) {
+          let bi = ci;
+          let bj = cj;
+          for (let j = Math.max(0, cj - 1); j <= Math.min(side - 1, cj + 1); j++)
+            for (let i = Math.max(0, ci - 1); i <= Math.min(side - 1, ci + 1); i++) {
+              fill(i, j);
+              if (map[j * side + i]! > map[bj * side + bi]!) {
+                bi = i;
+                bj = j;
+              }
+            }
+          if (bi === ci && bj === cj) break;
+          ci = bi;
+          cj = bj;
+        }
       }
+    }
     const out: Match[] = [];
     for (let j = 0, o = 0; j < side; j++)
       for (let i = 0; i < side; i++, o++) {
@@ -434,7 +491,8 @@ export class Matcher {
           }
         if (peak) out.push({ x: this.x0 + i + t.w / 2, y: this.y0 + j + t.h / 2, q: v, seen: seen[o]! });
       }
-    return out.sort((a, b) => b.q - a.q).slice(0, max);
+    out.sort((a, b) => b.q - a.q);
+    return out.filter((m) => m.q > 0.5 * out[0]!.q).slice(0, max);
   }
 
   /** Lage auf Bruchteile eines Bildpunkts genau; geht vom Ergebnis von `search` aus. */
@@ -447,6 +505,13 @@ export class Matcher {
     const sy = y;
     const W = t.w;
     const H = t.h;
+    const planes = [
+      [t.y, bg.y, im.y, 1],
+      [t.b, bg.b, im.b, CHROMA],
+      [t.r, bg.r, im.r, CHROMA],
+    ] as const;
+    // Große Objekte: ein Schachbrett aus Bildpunkten genügt
+    const step2 = this.solid > 1400 ? 3 : this.solid > 450 ? 2 : 1;
     let err = 0;
     let full = 0;
     let base = 0;
@@ -470,7 +535,7 @@ export class Matcher {
       for (let j = 0; j <= H; j++) {
         const Y = iy + j;
         if (Y < 0 || Y >= im.h) continue;
-        for (let i = 0; i <= W; i++) {
+        for (let i = j % step2; i <= W; i += step2) {
           const X = ix + i;
           if (X < 0 || X >= im.w) continue;
           // Vorlage an der Stelle (i − ax, j − ay): vier Nachbarn
@@ -500,10 +565,11 @@ export class Matcher {
           let rx = 0;
           let ry = 0;
           for (let c = 0; c < 3; c++) {
-            const T = c === 0 ? t.y : c === 1 ? t.b : t.r;
-            const B = (c === 0 ? bg.y : c === 1 ? bg.b : bg.r)[o]!;
-            const I = (c === 0 ? im.y : c === 1 ? im.b : im.r)[o]!;
-            const k = c === 0 ? 1 : CHROMA;
+            const plane = planes[c]!;
+            const T = plane[0];
+            const B = plane[1][o]!;
+            const I = plane[2][o]!;
+            const k = plane[3];
             const v00 = p00 < 0 ? 0 : T[p00]!;
             const v10 = p10 < 0 ? 0 : T[p10]!;
             const v01 = p01 < 0 ? 0 : T[p01]!;
@@ -542,7 +608,7 @@ export class Matcher {
       const f = step > 0.7 ? 0.7 / step : 1;
       x += dx * f;
       y += dy * f;
-      if (step < 0.01) break;
+      if (step < 0.015) break;
     }
     if (Math.hypot(x - sx, y - sy) > 2.5) return m; // davongelaufen
     return {

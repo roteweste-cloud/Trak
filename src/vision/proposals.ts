@@ -8,6 +8,8 @@ import { solvePath, solverFor, type Spot } from './path-solver.ts';
 export interface Proposal {
   /** je Schicht der Fleck oder null */
   blobs: (Blob | null)[];
+  /** ganze Bahn, aus der dieses einheitliche Stück stammt */
+  path: (Blob | null)[];
   first: number;
   last: number;
   /** 0…1: Wie sehr sieht das nach dem Versuchsobjekt aus? */
@@ -48,15 +50,54 @@ function search(layers: Blob[][], times: ArrayLike<number>, w: number, h: number
     })),
   );
   const out: Proposal[] = [];
-  for (let k = 0; k < max + 4 && out.length < max; k++) {
+  for (let k = 0; k < max; k++) {
     const p = solvePath(spots, times, opts);
     if (!p || p.score < 1.5) break;
     const blobs = Array.from(p.pick, (m, i) => (m >= 0 ? spots[i]![m]!.blob : null));
     for (const [i, m] of p.pick.entries()) if (m >= 0) spots[i]!.splice(m, 1);
-    const r = rate(blobs, times, w, h);
-    if (r) out.push(r);
+    for (const part of sameThing(blobs)) {
+      const r = rate(part, times, w, h);
+      if (r) out.push({ ...r, path: blobs });
+    }
   }
   return out.sort((a, b) => b.rating - a.rating);
+}
+
+/**
+ * Eine gefundene Bahn kann von einem Ding auf ein anderes übergehen (Hand → Ball). Deshalb wird sie nach
+ * Größe und Farbe in einheitliche Stücke zerlegt; die genaue Verfolgung ergänzt später den Rest.
+ */
+function sameThing(blobs: (Blob | null)[]): (Blob | null)[][] {
+  interface Group {
+    size: number;
+    y: number;
+    b: number;
+    r: number;
+    n: number;
+    list: (Blob | null)[];
+  }
+  const groups: Group[] = [];
+  let last: Group | null = null;
+  const off = (g: Group, b: Blob): number =>
+    Math.hypot((Math.log(b.area) / 2 - g.size) / 0.3, (b.cy - g.y) / 40, (b.cb - g.b) / 13, (b.cr - g.r) / 13);
+  for (const [i, b] of blobs.entries()) {
+    if (!b) continue;
+    let g: Group | null = last && off(last, b) < 1.15 ? last : null;
+    if (!g) for (const q of groups) if (off(q, b) < 1 && (!g || off(q, b) < off(g, b))) g = q;
+    if (!g) {
+      g = { size: Math.log(b.area) / 2, y: b.cy, b: b.cb, r: b.cr, n: 0, list: blobs.map(() => null) };
+      groups.push(g);
+    }
+    g.n++;
+    const f = 1 / Math.min(g.n, 8);
+    g.size += (Math.log(b.area) / 2 - g.size) * f;
+    g.y += (b.cy - g.y) * f;
+    g.b += (b.cb - g.b) * f;
+    g.r += (b.cr - g.r) * f;
+    g.list[i] = b;
+    last = g;
+  }
+  return groups.filter((g) => g.n >= 4).map((g) => g.list);
 }
 
 interface Course {
@@ -106,8 +147,14 @@ function rate(blobs: (Blob | null)[], times: ArrayLike<number>, w: number, h: nu
     robustSigma(list.map((b) => b.cr)),
     robustSigma(list.map((b) => b.cy)) / 3,
   );
+  const course = courseParts({ at, xs, ys, area: median(list.map((b) => b.area)) }, times, w, h);
   const parts = {
-    ...courseParts({ at, xs, ys, area: median(list.map((b) => b.area)) }, times, w, h),
+    ...course,
+    // Kurze Stücke dürfen mitspielen: Die genaue Verfolgung verlängert sie noch.
+    weg: need(course.weg!, 0.3),
+    dauer: need(course.dauer!, 0.5),
+    ganz: need(course.ganz!, 0.3),
+    dicht: need(course.dicht!, 0.6),
     gleich: need(1 - bump(robustSigma(list.map((b) => Math.log(b.area))), 0.12, 0.7), 0.4),
     farbe: need(1 - bump(color, 2.5, 16), 0.4),
     voll: need(bump(median(list.map((b) => b.area / Math.max(12, (b.box[2] - b.box[0]) * (b.box[3] - b.box[1])))), 0.25, 0.6), 0.4),
@@ -115,7 +162,7 @@ function rate(blobs: (Blob | null)[], times: ArrayLike<number>, w: number, h: nu
     rand: need(1 - bump(share((b) => b.edge), 0.1, 0.7), 0.25),
     eigen: ownWay(at, xs, ys, blobs.map((b) => (b?.host ? [b.host] : [])), h),
   };
-  return { blobs, first: at[0]!, last: at[at.length - 1]!, rating: product(parts), parts };
+  return { blobs, path: blobs, first: at[0]!, last: at[at.length - 1]!, rating: product(parts), parts };
 }
 
 /** Bewertung nach der genauen Verfolgung */

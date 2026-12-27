@@ -6,7 +6,7 @@ import { CameraMotion } from './camera-motion.ts';
 import type { Frame } from './frame.ts';
 import { findProposals, rateTrack, type Proposal } from './proposals.ts';
 import { follow, type Known, type Seed, type Track } from './follow.ts';
-import { median, quantile } from '../core/math.ts';
+import { median, nearestIndex, quantile } from '../core/math.ts';
 import { invert, reach, type Similarity } from './similarity.ts';
 
 /** Für die erste Suche genügen rund 40 Bilder je Sekunde. */
@@ -21,6 +21,16 @@ export interface Candidate {
   rating: number;
   parts: Record<string, number>;
 }
+
+const placesOf =
+  (others: readonly Track[]) =>
+  (i: number): { x: number; y: number; r: number }[] =>
+    others.flatMap((t) => {
+      const p = t.points[i];
+      return p ? [{ x: p.x, y: p.y, r: Math.min(t.rx, t.ry) }] : [];
+    });
+
+const snap = (taps: readonly Known[], n: number): Known[] => taps.filter((t) => t.i >= 0 && t.i < n);
 
 export interface Look {
   frame: Frame;
@@ -37,11 +47,13 @@ export class VisionSession {
   moving = false;
   looks: Look[] = [];
   bg: Background | null = null;
+  private proposals: Proposal[] | null = null;
   /** Rauschen der Helligkeit in voller Auflösung */
   noise = 3;
   /** Bilder der ersten Suche und die Flecken darin */
   searched: number[] = [];
   layers: Blob[][] = [];
+  candidates: Candidate[] = [];
 
   /** Nimmt das nächste Bild auf (aufsteigende Zeit). */
   add(f: Frame): void {
@@ -104,17 +116,17 @@ export class VisionSession {
    * bewertet; ist einer von Anfang an klar vorn, genügt er allein.
    */
   decide(): Candidate[] {
-    const list = this.propose();
+    const list = (this.proposals = this.propose());
     if (list.length === 0) return [];
     const { w, h } = this.frames[0]!;
     const looks = this.searched.map((i) => this.looks[i]!);
     const times = looks.map((l) => l.frame.time);
     const clear = list[0]!.rating > 0.5 && (list[1]?.rating ?? 0) < 0.25 * list[0]!.rating;
     const out: Candidate[] = [];
-    for (const p of list.slice(0, clear ? 1 : 7)) {
+    for (const p of list.slice(0, clear ? 1 : 8)) {
+      if (out.some((c) => c.rating > 0.9)) break;
       if (p.rating < 0.02 * list[0]!.rating) continue;
-      const seed = this.seedOf(p);
-      const t = follow(looks, this.noise, { ...seed, points: seed.points.map((q) => ({ ...q, i: this.searched.indexOf(q.i) })) }, [], undefined, 1);
+      const t = follow(looks, this.noise, this.seedOf(p, false), [], undefined, 1);
       if (!t) continue;
       const r = rateTrack(t, this.layers, times, w, h);
       // Zwei Vorschläge können auf dieselbe Bahn führen
@@ -123,21 +135,66 @@ export class VisionSession {
       if (!twin) out.push(cand);
       else if (r.rating > twin.rating) out[out.indexOf(twin)] = cand;
     }
-    return out.sort((a, b) => b.rating - a.rating);
+    return (this.candidates = out.sort((a, b) => b.rating - a.rating));
   }
 
-  /** Bahn eines Vorschlags in allen Bildern genau verfolgen */
-  track(p: Proposal, taps: readonly Known[] = []): Track | null {
-    return follow(this.looks, this.noise, this.seedOf(p), taps);
+  /** Klarer Sieger? Dann geht es ohne Rückfrage weiter. */
+  sure(): boolean {
+    const [a, b] = this.candidates;
+    return !!a && a.rating > 0.7 && (!b || b.rating < 0.7 * a.rating);
   }
 
-  refine(c: Candidate, taps: readonly Known[] = []): Track | null {
+  refine(c: Candidate, taps: readonly Known[] = [], others: readonly Track[] = []): Track | null {
     const points = c.rough.points.flatMap((p, k) => (p ? [{ i: this.searched[k]!, x: p.x, y: p.y }] : []));
-    return follow(this.looks, this.noise, { points, rx: c.rough.rx, ry: c.rough.ry }, taps);
+    return follow(this.looks, this.noise, { points, rx: c.rough.rx, ry: c.rough.ry }, taps, placesOf(others));
   }
 
-  seedOf(p: Proposal): Seed {
-    const blobs = p.blobs.flatMap((b, k) => (b ? [{ b, i: this.searched[k]! }] : []));
+  /**
+   * Bahn des Dings, das der Nutzer angetippt hat. Weitere Tipps auf dasselbe Ding gelten als feste Punkte.
+   * `others`: Bahnen, die schon anderen Objekten gehören.
+   */
+  pick(taps: readonly Known[], others: readonly Track[] = []): Track | null {
+    const last = taps[taps.length - 1];
+    if (!last) return null;
+    const fits = (at: (i: number) => { x: number; y: number } | null | undefined, r: number): boolean =>
+      taps.every((t) => {
+        const p = at(t.i);
+        return !!p && Math.hypot(p.x - t.x, p.y - t.y) < r;
+      });
+    const near = (i: number): number => nearestIndex(this.searched, i);
+    // 1. eine schon verfolgte Bahn
+    for (const c of this.candidates) {
+      if (!fits((i) => c.rough.points[near(i)], Math.max(7, 0.9 * Math.min(c.rough.rx, c.rough.ry)))) continue;
+      const t = this.refine(c, snap(taps, this.looks.length), others);
+      if (t) return t;
+    }
+    // 2. ein bewegter Fleck an der getippten Stelle
+    this.proposals ??= this.propose();
+    for (const p of this.proposals) {
+      if (!fits((i) => p.blobs[near(i)], Math.max(7, this.seedOf(p).rx * 0.9))) continue;
+      const t = follow(this.looks, this.noise, this.seedOf(p), taps, placesOf(others));
+      if (t) return t;
+    }
+    // 3. nur der Tipp selbst: Größe aus der Umgebung schätzen
+    const r = this.sizeAt(last);
+    return follow(this.looks, this.noise, { points: [...taps], rx: r, ry: r }, taps, placesOf(others), 3);
+  }
+
+  /** Halbe Größe des Dings an einer Stelle: kleinster Fleck, der sie enthält, sonst ein üblicher Wert */
+  private sizeAt(t: Known): number {
+    const { w } = this.frames[0]!;
+    const k = nearestIndex(this.searched, t.i);
+    const inside = (this.layers[k] ?? []).filter((b) => Math.hypot(b.x - t.x, b.y - t.y) < 5 + Math.sqrt(b.area) / 2);
+    const best = inside.sort((a, b) => a.area - b.area)[0];
+    const usual = 0.018 * w;
+    return best ? Math.max(3, Math.min(0.08 * w, Math.sqrt(best.area) / 2)) : usual;
+  }
+
+  /** Startpunkte aus einem Vorschlag; `all` = Nummern aller Bilder, sonst nur die der ersten Suche */
+  private seedOf(p: Proposal, all = true): Seed {
+    const number = (list: (Blob | null)[]): { b: Blob; i: number }[] =>
+      list.flatMap((b, k) => (b ? [{ b, i: all ? this.searched[k]! : k }] : []));
+    const blobs = number(p.blobs);
     const area = median(blobs.map(({ b }) => b.area));
     // Bilder, in denen der Fleck ungewöhnlich groß oder klein ist, sind meist mit anderem verschmolzen
     const clean = blobs.filter(({ b }) => b.area > 0.55 * area && b.area < 1.8 * area);
@@ -146,6 +203,7 @@ export class VisionSession {
       points: clean.map(({ b, i }) => ({ i, x: b.x, y: b.y })),
       rx: half((b) => b.box[2] - b.box[0]),
       ry: half((b) => b.box[3] - b.box[1]),
+      hints: number(p.path).map(({ b, i }) => ({ i, x: b.x, y: b.y })),
     };
   }
 

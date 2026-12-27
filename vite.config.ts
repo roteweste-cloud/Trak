@@ -1,12 +1,16 @@
-import { defineConfig } from 'vite';
+import { readFileSync } from 'node:fs';
 import preact from '@preact/preset-vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
+import { defineConfig } from 'vite';
 
-// `npm run dev:ipad`: Kamera benötigt im Schul-WLAN einen Secure Context (HTTPS).
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
+// `npm run dev:ipad`: Die Kamera braucht im WLAN HTTPS.
 export default defineConfig(({ mode }) => ({
   base: './',
   plugins: [preact(), ...(mode === 'ipad' ? [basicSsl()] : [])],
-  // IIFE-Worker für maximale Kompatibilität mit allen Safari-15-Builds auf dem iPad Air 2
+  define: { __TRAK_VERSION__: JSON.stringify(version) },
+  // Klassischer Worker: Modul-Worker kennt Safari 15 zwar, klassische sind dort aber am besten erprobt.
   worker: { format: 'iife' },
-  build: { target: 'safari15', sourcemap: true },
+  build: { target: ['safari15', 'chrome100', 'firefox110'], sourcemap: true },
 }));

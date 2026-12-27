@@ -15,14 +15,14 @@ function rng(seed: number): () => number {
 
 describe('Takt der Kamera', () => {
   /** Ankunftszeiten wie in Safari 15: Zittern, gelegentliches Stocken mit Schub, ausgelassene Bilder */
-  function arrivals(seed: number, fps: number, n: number, jitter: number): { stamped: number[]; real: number[] } {
+  function arrivals(seed: number, fps: number, n: number, jitter: number, lost = 0.03): { stamped: number[]; real: number[] } {
     const r = rng(seed);
     const stamped: number[] = [];
     const real: number[] = [];
     let free = 0;
     for (let i = 0; i < n; i++) {
       const t = i / fps;
-      if (r() < 0.03) continue; // im Browser verloren
+      if (r() < lost) continue; // im Browser verloren
       const stall = r() < 0.03 ? 0.03 + 0.05 * r() : 0;
       const at = Math.max(t + 0.004 + jitter * r() + stall, free + 0.0005);
       free = at;
@@ -52,6 +52,18 @@ describe('Takt der Kamera', () => {
     // Harte Annahme: 3 % der Bilder fehlen, 3 % lösen ein Stocken von bis zu 80 ms aus.
     expect(slipped / frames).toBeLessThan(0.003);
     expect(unsure / frames).toBeLessThan(0.06);
+  });
+
+  it.each([0.25, 0.4, 0.5])('findet den Takt auch, wenn der Anteil %s der Bilder fehlt', (lost) => {
+    let good = 0;
+    let wrong = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const clock = restoreClock(arrivals(seed, 30, 90, 0.008, lost).stamped);
+      if (!clock) continue; // dann gelten die Dateizeiten
+      if (Math.abs(clock.period * 30 - 1) < 2e-3) good++;
+      else wrong++;
+    }
+    expect({ good: good >= 54, wrong }).toEqual({ good: true, wrong: 0 });
   });
 
   it('erfindet keinen Takt, wenn die Bildrate schwankt', () => {

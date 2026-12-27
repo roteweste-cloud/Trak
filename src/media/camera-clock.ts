@@ -117,14 +117,32 @@ export function restoreClock(stamped: ArrayLike<number>): CameraClock | null {
 
   // Grob: Welche Taktlänge in der Nähe des üblichen Abstands passt am besten?
   const ticks = (stamped[n - 1]! - stamped[0]!) / typical;
-  const step = 0.2 / Math.max(ticks, 20);
   let period = typical;
   let best = rhythm(stamped, period);
-  for (let f = 0.85; f <= 1.15; f += step) {
-    const r = rhythm(stamped, typical * f);
-    if (r.strength > best.strength) {
+  // Fehlen viele Bilder, ist der übliche Abstand schon zwei oder drei Takte lang. Kürzere Takte passen aber auch
+  // zu mehr Zufällen: Sie müssen deutlich besser sein.
+  for (const part of [1, 2, 3]) {
+    const step = 0.2 / (part * Math.max(ticks, 20));
+    let top = best;
+    let at = period;
+    for (let f = 0.85; f <= 1.15; f += step) {
+      const r = rhythm(stamped, (typical * f) / part);
+      if (r.strength > top.strength) {
+        top = r;
+        at = (typical * f) / part;
+      }
+    }
+    if (part === 1 || top.strength > best.strength + 0.2) {
+      best = top;
+      period = at;
+    }
+  }
+  // Zu einem halbierten Takt passen die Bilder genauso: Passt auch der doppelte, gilt der doppelte
+  for (let f = 1.99; period < 0.8 * typical && f <= 2.01; f += 0.001) {
+    const r = rhythm(stamped, period * f);
+    if (r.strength > 0.6) {
       best = r;
-      period = typical * f;
+      period *= f;
     }
   }
   if (best.strength < 0.5) return null;

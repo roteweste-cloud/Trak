@@ -108,7 +108,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
 
 /* ───────────── Genauer auswerten ───────────── */
 .tk-left { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--lr-gap); }
-.tk-work[data-deep] .tk-video { flex: none; aspect-ratio: var(--shape); max-height: 45%; }
+.tk-work[data-deep] .tk-video { flex: none; width: 100%; aspect-ratio: var(--shape); max-height: 45%; }
 @media (max-height: 700px) {
   .tk-work[data-deep] .tk-video { max-height: 36%; }
 }
@@ -140,6 +140,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
 .tk-table { border-collapse: collapse; width: 100%; font-size: 15px; text-align: right; }
 .tk-table th, .tk-table td { padding: 4px 8px; border-bottom: 1px solid var(--lr-line); white-space: nowrap; }
 .tk-table th { font-weight: 700; }
+.tk-table small { font-size: 13px; }
 .tk-table th small { font-weight: 500; color: var(--lr-ink-2); }
 .tk-table tr[aria-current] { background: var(--lr-primary-soft); font-weight: 700; }
 .tk-chart[data-focus] { box-shadow: 0 0 0 2px var(--lr-primary), var(--lr-shadow-2); }
@@ -197,3 +198,30 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--lr-bg)
 .tk-check pre { margin: 0; width: 100%; white-space: pre-wrap; font-size: 14px; line-height: 1.45; background: var(--lr-surface); border: 1px solid var(--lr-line); border-radius: var(--lr-r-sm); padding: var(--lr-s3); user-select: text; -webkit-user-select: text; }
 .tk-check-video { width: 240px; border-radius: var(--lr-r-sm); }
 .tk-check-busy { min-height: 1.4em; font-weight: 700; color: var(--lr-primary-strong); }
+
+/* ───────────── Handy hochkant ───────────── */
+@media (max-width: 560px) {
+  .tk-app .lr-head-name, .tk-app .lr-level > span { display: none; }
+  .tk-app .lr-level { min-width: 46px; padding: 0; justify-content: center; }
+  .tk-way { flex: none; padding: var(--lr-s4); min-height: 0; }
+  .tk-way-icon { flex: none; }
+  .tk-examples { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tk-examples button, .tk-examples button:nth-child(4) { grid-column: auto; }
+  .tk-examples b { font-size: 16px; }
+  /* Werkzeuge nur als Symbol, der Name bleibt für Vorleseprogramme */
+  .tk-bar .tk-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tk-work[data-step="4"] .tk-bar:not(.is-keys) { flex-wrap: nowrap; justify-content: flex-start; gap: var(--lr-s2); }
+  .tk-work[data-step="4"] .tk-bar:not(.is-keys) .lr-btn:not(.tk-main) { min-width: 46px; padding: 0 var(--lr-s2); justify-content: center; }
+  .tk-work[data-step="4"] .tk-bar:not(.is-keys) .tk-say { display: none; }
+  .tk-work[data-step="4"] .tk-bar .tk-main { margin-left: auto; padding: 0 var(--lr-s3); font-size: 16px; }
+  .tk-work[data-step="4"] .tk-bar .tk-main .lr-icon { display: none; }
+  .tk-more .lr-btn { padding: 0 10px; }
+  .tk-more-body { overflow-y: auto; }
+  /* Neben dem Feld ist nur für ein Diagramm Platz: das gewählte */
+  .tk-work[data-deep] .tk-chart:not([data-chosen]) { display: none; }
+  .tk-work[data-deep] .tk-left { flex: 0 0 380px; flex-direction: column; }
+  .tk-work[data-deep] .tk-left .tk-video { flex: 0 0 118px; width: 100%; }
+  .tk-work[data-deep="zeigen"] .tk-left .tk-video { flex-basis: 210px; }
+  .tk-work[data-deep] .tk-more { flex: 1; width: 100%; }
+  .tk-bar.is-formula .tk-keys { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+}

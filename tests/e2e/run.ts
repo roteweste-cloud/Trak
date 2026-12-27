@@ -1,4 +1,4 @@
-// Alle Durchläufe im Browser: npm run test:app (vorher npm run build). Je zwei gleichzeitig, damit Zeitmessungen stimmen.
+// Alle Durchläufe im Browser: npm run test:app (vorher npm run build). Drei gleichzeitig, rund 90 Sekunden.
 
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -21,6 +21,6 @@ const run = (job: string[]): Promise<void> =>
 const lane = async (): Promise<void> => {
   for (let j = JOBS.shift(); j; j = JOBS.shift()) await run(j);
 };
-await Promise.all([lane(), lane()]);
+await Promise.all([lane(), lane(), lane()]);
 console.log(bad ? `\n${bad} mit Fehlern` : '\nAlles in Ordnung');
 process.exit(bad ? 1 : 0);

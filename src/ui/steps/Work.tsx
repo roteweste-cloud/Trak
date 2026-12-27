@@ -189,13 +189,13 @@ function ChartBar() {
     <footer class="tk-bar">
       <PlayButton />
       <button type="button" class="lr-btn" aria-pressed={showSlope.value} onClick={() => (showSlope.value = !showSlope.value)}>
-        <Icon name="slope" /> Steigung
+        <Icon name="slope" /> <span class="tk-word">Steigung</span>
       </button>
       <button type="button" class="lr-btn" aria-pressed={showFit.value} onClick={() => (showFit.value = !showFit.value)}>
-        <Icon name="curve" /> Ausgleich
+        <Icon name="curve" /> <span class="tk-word">Ausgleich</span>
       </button>
       <button type="button" class="lr-btn" aria-pressed={deep.value} onClick={toggleDeep}>
-        <Icon name="sliders" /> Genauer auswerten
+        <Icon name="sliders" /> <span class="tk-word">Genauer auswerten</span>
       </button>
       <p class="tk-say">{kept ? `Maßstab übernommen: ${fmt(scale.value!.metres * 100, 0)} cm` : ''}</p>
       <Next />

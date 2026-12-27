@@ -123,6 +123,7 @@ export function ChartCard({ series, where, onPick }: { series: Series[]; where: 
       class="lr-card tk-chart"
       aria-label={title}
       data-focus={deep.value && (panel.value === 'kurven' || panel.value === 'funktion') && focus.value === where ? '' : undefined}
+      data-chosen={focus.value === where ? '' : undefined}
       onPointerDown={() => (focus.value = where)}
     >
       <header class="tk-chart-head">

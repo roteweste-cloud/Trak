@@ -69,7 +69,7 @@ export function More() {
           </button>
         ))}
       </div>
-      <div class="tk-more-body">
+      <div class="tk-more-body" data-scroll>
         <Body />
       </div>
     </section>
@@ -228,6 +228,7 @@ function Energy() {
   const show = (ids: string[]): void => {
     const [a] = chartsNow();
     charts.value = [a, ids.map((id) => ({ of: active.value, id }))];
+    focus.value = 1;
   };
   const shown = chartsNow()[1].map((s) => s.id).join();
   return (
@@ -422,6 +423,7 @@ export function EntryBar() {
             bodies.value = bodies.value.map((b, i) => (i === e.body ? { ...b, mass: v! * (e.unit === 'g' ? 0.001 : 1) } : b));
             entry.value = null;
             charts.value = [chartsNow()[0], ['ekin', 'epot', 'eges'].map((id) => ({ of: e.body, id }))];
+            focus.value = 1;
           }}
         >
           <Icon name="check" /> Fertig

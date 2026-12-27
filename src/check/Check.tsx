@@ -8,7 +8,7 @@ import { Icon } from '../ui/components/Icon.tsx';
 import { aboutDevice, checkCamera, checkFile } from './device.ts';
 
 const KEY = 'trak3.check';
-type Parts = Partial<Record<'kamera' | 'slomo' | 'link', string[]>>;
+type Parts = Partial<Record<'tempo' | 'kamera' | 'slomo' | 'link', string[]>>;
 /** Der Wechsel in die Kamera-App kann die Seite aus dem Speicher werfen */
 const load = (): Parts => {
   try {
@@ -49,6 +49,7 @@ export function Check() {
   const p = parts.value;
   const text = [
     ...aboutDevice(),
+    ...(p.tempo ? ['', '— Tempo mit Beispielvideo (120 Bilder/s) —', ...p.tempo] : []),
     ...(p.kamera ? ['', '— Direkt filmen —', ...p.kamera] : []),
     ...(p.link ? ['', '— Kamera-App öffnen —', ...p.link] : []),
     ...(p.slomo ? ['', '— Slo-Mo-Video —', ...p.slomo] : []),
@@ -60,8 +61,16 @@ export function Check() {
         <h1>Geräte-Check</h1>
         <p>Tippe die Knöpfe der Reihe nach an. Trak sendet nichts, den Text unten gibst du selbst weiter.</p>
         <div class="tk-row is-wrap">
+          <button
+            type="button"
+            class="lr-btn is-primary"
+            disabled={!!busy.value}
+            onClick={() => void run('tempo', async () => checkFile(await (await fetch('./beispiele/fall.mp4')).blob(), 'beispiel', tell))}
+          >
+            1 Tempo testen {done('tempo')}
+          </button>
           <button type="button" class="lr-btn is-primary" disabled={!!busy.value} onClick={() => void run('kamera', () => checkCamera(video.current!, tell))}>
-            1 Kamera testen {done('kamera')}
+            2 Kamera testen {done('kamera')}
           </button>
           {hasSlomoCamera() && (
             <button
@@ -77,7 +86,7 @@ export function Check() {
                 })
               }
             >
-              2 Slo-Mo-Kamera öffnen, 3 s filmen {done('link')}
+              3 Slo-Mo-Kamera öffnen, 3 s filmen {done('link')}
             </button>
           )}
           <label class="lr-btn is-primary" data-leaves>
@@ -91,7 +100,7 @@ export function Check() {
                 if (f) void run('slomo', () => checkFile(f, 'slomo', tell));
               }}
             />
-            {hasSlomoCamera() ? '3 Slo-Mo-Video holen' : '2 Video wählen'} {done('slomo')}
+            {hasSlomoCamera() ? '4 Slo-Mo-Video holen' : '3 Video wählen'} {done('slomo')}
           </label>
         </div>
         <p class="tk-check-busy" role="status">
